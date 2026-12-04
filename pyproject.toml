@@ -1,0 +1,121 @@
+
+[project]
+name = "cerberus"
+version = "0.1.0"
+description = "A lightweight JWT authentication service and user directory."
+readme = "README.md"
+requires-python = ">=3.14"
+authors = [{ name = "Thavarshan", email = "tjthavarshan@gmail.com" }]
+license = "MIT"
+license-files = ["LICENSE"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.14",
+  "Typing :: Typed",
+]
+
+dependencies = [
+  "fastapi>=0.165.1",
+  "pydantic-settings>=2.16.4",
+  "pyjwt>=2.15.1",
+]
+
+[dependency-groups]
+dev = [
+  "coverage>=7.18.0",
+  "httpx>=0.29.0",
+  "pre-commit>=4.0",
+  "pyright>=1.1",
+  "pytest>=8.0",
+  "pytest-asyncio>=1.5.0",
+  "pytest-cov>=6.0",
+  "ruff>=0.9",
+  "workers-py>=1.17.9",
+  "workers-runtime-sdk>=1.9.7",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14"]
+build-backend = "uv_build"
+
+# ---------------------------------------------------------------------------
+# Ruff
+# ---------------------------------------------------------------------------
+
+[tool.ruff]
+line-length = 80
+target-version = "py314"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+  "E",
+  "F",
+  "W",
+  "I",
+  "N",
+  "UP",
+  "B",
+  "SIM",
+  "TCH",
+  "RUF",
+  "PERF",
+  "S",
+  "C4",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S101"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+
+# ---------------------------------------------------------------------------
+# Pyright
+# ---------------------------------------------------------------------------
+
+[tool.pyright]
+pythonVersion = "3.14"
+pythonPlatform = "All"
+typeCheckingMode = "strict"
+include = ["src", "tests"]
+exclude = [".venv", "build", "dist"]
+
+# ---------------------------------------------------------------------------
+# Pytest
+# ---------------------------------------------------------------------------
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+asyncio_mode = "auto"
+addopts = [
+  "-ra",
+  "--strict-markers",
+  "--strict-config",
+  "--cov=cerberus",
+  "--cov-branch",
+  "--cov-report=term-missing",
+  "--cov-report=xml",
+  "--cov-fail-under=95",
+]
+
+# ---------------------------------------------------------------------------
+# Coverage
+# ---------------------------------------------------------------------------
+
+[tool.coverage.run]
+branch = true
+source = ["cerberus"]
+omit = ["tests/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 95
