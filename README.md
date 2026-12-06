@@ -42,7 +42,9 @@ access is through parameterized D1 prepared statements.
 ```text
 .
 ├── .dev.vars.example
-├── .github/workflows/ci.yml
+├── .github/workflows/
+│   ├── ci.yml
+│   └── deploy.yml
 ├── docs/
 │   ├── api.md
 │   └── usage.md
@@ -420,6 +422,21 @@ login, `/me`, JWKS, and refresh flows against the local D1 database.
 
 CI does not require Cloudflare credentials and does not deploy.
 
+## Deployment tracking
+
+`.github/workflows/deploy.yml` is a manual production deployment workflow. It
+targets the `production` GitHub Environment, applies remote D1 migrations,
+deploys with `pywrangler deploy`, verifies `/health`, and records each run as a
+GitHub deployment.
+
+Before using it, add these repository secrets:
+
+- `CLOUDFLARE_API_TOKEN` with Workers Scripts:Edit, D1:Edit, Workers Routes:Edit, Zone:Read, and DNS:Edit permissions for `thavarshan.com`.
+- `CLOUDFLARE_ACCOUNT_ID`.
+
+Run it from **Actions → Deploy → Run workflow**. Configure required reviewers
+on the `production` environment if deployments should require approval.
+
 ## Deployment
 
 1. Create the D1 database and set the real `database_id` in `wrangler.jsonc`.
@@ -447,6 +464,9 @@ CI does not require Cloudflare credentials and does not deploy.
    ```bash
    curl https://auth.thavarshan.com/health
    ```
+
+You can also deploy through the GitHub Actions `Deploy` workflow described
+above. Both paths use the same `pywrangler deploy` command.
 
 Do not deploy with the placeholder D1 ID, missing JWT key, or missing
 production email configuration.

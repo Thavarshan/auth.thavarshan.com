@@ -522,7 +522,8 @@ CI runs on pushes and pull requests to `main`:
 - Pytest with coverage.
 - A Worker smoke test that runs `pywrangler sync` and checks `GET /health`.
 
-CI does not require Cloudflare credentials and does not deploy.
+CI does not require Cloudflare credentials and does not deploy. Production
+deployments are tracked separately by `.github/workflows/deploy.yml`.
 
 ## Production deployment
 
@@ -555,6 +556,31 @@ CI does not require Cloudflare credentials and does not deploy.
 Do not deploy with a placeholder D1 ID, missing JWT key, or missing production
 email configuration.
 
+### GitHub Actions deployment
+
+`.github/workflows/deploy.yml` deploys production from GitHub and records each
+run in the repository's Deployments and `production` environment.
+
+Add these repository secrets first:
+
+- `CLOUDFLARE_API_TOKEN`: API token with Workers Scripts:Edit, D1:Edit, Workers Routes:Edit, Zone:Read, and DNS:Edit for `thavarshan.com`.
+- `CLOUDFLARE_ACCOUNT_ID`: Cloudflare account ID.
+
+The workflow:
+
+1. Checks out the selected ref.
+2. Installs Python, Node, and locked dependencies.
+3. Runs `pywrangler sync`.
+4. Applies remote D1 migrations unless disabled.
+5. Deploys with `pywrangler deploy`.
+6. Polls `/health` until it returns `200` or fails after 60 seconds.
+
+Run it from **Actions → Deploy → Run workflow**. The job targets the
+`production` environment, so GitHub records a deployment and its status. Add
+required reviewers to that environment if production changes should require
+approval. The manual `pywrangler deploy` path remains available for break-glass
+deployments.
+
 ### Production checklist
 
 - [ ] D1 database created and `database_id` updated.
@@ -571,6 +597,8 @@ email configuration.
 - [ ] Registration, verification, login, refresh, logout, and `/me` tested.
 - [ ] Logs checked for unexpected errors.
 - [ ] Access-token TTL and refresh-token TTL accepted by clients.
+- [ ] `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets set.
+- [ ] `production` GitHub Environment configured with required reviewers.
 
 ## Operations
 
