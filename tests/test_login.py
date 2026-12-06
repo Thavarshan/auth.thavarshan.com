@@ -15,6 +15,7 @@ USER_FIELDS = {
     "phone",
     "date_of_birth",
     "is_active",
+    "is_admin",
     "email_verified_at",
     "phone_verified_at",
     "last_login_at",

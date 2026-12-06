@@ -145,6 +145,7 @@ class UserResponse(BaseModel):
     phone: str
     date_of_birth: date | None
     is_active: bool
+    is_admin: bool
     email_verified_at: str | None
     phone_verified_at: str | None
     last_login_at: str | None

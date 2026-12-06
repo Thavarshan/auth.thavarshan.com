@@ -78,7 +78,7 @@ The service does not use an ORM, Redis, a queue, Docker, or a service layer.
    This creates `python_modules/`, `.venv-workers/`, and `pylock.toml`.
    These are generated artifacts and are ignored by Git.
 
-5. Apply the migration to the local D1 database:
+5. Apply migrations to the local D1 database:
 
    ```bash
    uv run pywrangler d1 migrations apply auth-thavarshan-com --local
@@ -175,7 +175,7 @@ uv run pywrangler d1 migrations apply auth-thavarshan-com --local
 2. Replace `database_id` in `wrangler.jsonc` with the ID returned by the
    create command.
 
-3. Apply the migration:
+3. Apply migrations:
 
    ```bash
    uv run pywrangler d1 migrations apply auth-thavarshan-com --remote
@@ -184,14 +184,16 @@ uv run pywrangler d1 migrations apply auth-thavarshan-com --local
 ### Schema
 
 - `users`: UUID primary key, names, unique email, phone, Argon2id hash,
-  optional date of birth, active flag, verification/login timestamps.
+  optional date of birth, active flag, admin flag, verification/login
+  timestamps.
 - `sessions`: UUID primary key, user foreign key, unique SHA-256 refresh-token
   hash, session family ID, expiry, revocation, replacement session ID.
 - `email_verification_tokens`: UUID primary key, user foreign key, unique
   SHA-256 token hash, expiry, used timestamp.
 
 Foreign keys are enabled. User deletion cascades to sessions and verification
-tokens.
+tokens. Admin accounts are protected by triggers from deletion, deactivation,
+and demotion.
 
 ## Running the service locally
 
@@ -509,7 +511,7 @@ paths.
 
 Current local results:
 
-- `86 passed`
+- `90 passed`
 - Coverage `99.38%` against a required minimum of `90%`
 - Ruff lint and format checks pass
 - Pyright reports `0 errors`
@@ -521,9 +523,11 @@ CI runs on pushes and pull requests to `main`:
 - Pyright.
 - Pytest with coverage.
 - A Worker smoke test that runs `pywrangler sync` and checks `GET /health`.
+- A `ci-gate` job that succeeds only when every check above passes.
 
-CI does not require Cloudflare credentials and does not deploy. Production
-deployments are tracked separately by `.github/workflows/deploy.yml`.
+On pushes to `main`, a `deploy-check` job verifies the Cloudflare secrets and
+then the `deploy` job runs only after `ci-gate` succeeds. Pull requests never
+deploy.
 
 ## Production deployment
 
@@ -556,30 +560,34 @@ deployments are tracked separately by `.github/workflows/deploy.yml`.
 Do not deploy with a placeholder D1 ID, missing JWT key, or missing production
 email configuration.
 
-### GitHub Actions deployment
+### CI deployment
 
-`.github/workflows/deploy.yml` deploys production from GitHub and records each
-run in the repository's Deployments and `production` environment.
+The `deploy` job in `.github/workflows/ci.yml` deploys production from GitHub
+and records each run in the repository's Deployments and `production`
+environment.
 
 Add these repository secrets first:
 
 - `CLOUDFLARE_API_TOKEN`: API token with Workers Scripts:Edit, D1:Edit, Workers Routes:Edit, Zone:Read, and DNS:Edit for `thavarshan.com`.
 - `CLOUDFLARE_ACCOUNT_ID`: Cloudflare account ID.
 
-The workflow:
+On every push to `main`, the workflow:
 
-1. Checks out the selected ref.
-2. Installs Python, Node, and locked dependencies.
-3. Runs `pywrangler sync`.
-4. Applies remote D1 migrations unless disabled.
-5. Deploys with `pywrangler deploy`.
-6. Polls `/health` until it returns `200` or fails after 60 seconds.
+1. Runs all CI checks.
+2. Fails the `ci-gate` job if any check fails.
+3. Checks for the Cloudflare secrets.
+4. Checks out `main`.
+5. Installs Python, Node, and locked dependencies.
+6. Runs `pywrangler sync`.
+7. Applies remote D1 migrations.
+8. Deploys with `pywrangler deploy`.
+9. Polls `/health` until it returns `200` or fails after 60 seconds.
 
-Run it from **Actions → Deploy → Run workflow**. The job targets the
-`production` environment, so GitHub records a deployment and its status. Add
-required reviewers to that environment if production changes should require
-approval. The manual `pywrangler deploy` path remains available for break-glass
-deployments.
+The deploy job targets the `production` environment, so GitHub records a
+deployment and its status. Add required reviewers to that environment if
+production changes should require approval. If `CLOUDFLARE_API_TOKEN` is not
+configured, deployment is skipped with a warning and CI still passes. The
+manual `pywrangler deploy` path remains available for break-glass deployments.
 
 ### Production checklist
 
@@ -599,6 +607,29 @@ deployments.
 - [ ] Access-token TTL and refresh-token TTL accepted by clients.
 - [ ] `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets set.
 - [ ] `production` GitHub Environment configured with required reviewers.
+- [ ] Permanent admin seeded with `scripts/seed_admin.py`.
+
+## Admin seeding
+
+`scripts/seed_admin.py` creates or updates a permanent admin account. It reads
+credentials from environment variables, hashes the password with Argon2id, and
+upserts the account into D1. Never commit admin credentials.
+
+```bash
+export ADMIN_EMAIL="admin@example.com"
+export ADMIN_PASSWORD="use-a-strong-password"
+export ADMIN_FIRST_NAME="Admin"
+export ADMIN_LAST_NAME="User"
+export ADMIN_PHONE="+15555550123"
+
+uv run python scripts/seed_admin.py --remote
+```
+
+The seeded account is active, email-verified, and protected from deletion,
+deactivation, and demotion by database triggers. Re-running the script updates
+the password and profile without creating a duplicate account. The password is
+checked against the registration policy; a warning is printed if it is too
+weak, but the account is still seeded.
 
 ## Operations
 

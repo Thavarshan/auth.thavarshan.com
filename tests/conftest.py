@@ -20,8 +20,8 @@ from auth_thavarshan_com.main import app
 REAL_SEND_VERIFICATION_EMAIL = auth.send_verification_email
 
 DEFAULT_PASSWORD = "Str0ng-Passw0rd!2026"
-MIGRATION = (
-    Path(__file__).resolve().parents[1] / "migrations" / "0001_initial.sql"
+MIGRATIONS = sorted(
+    (Path(__file__).resolve().parents[1] / "migrations").glob("*.sql")
 )
 
 
@@ -79,7 +79,8 @@ class LocalD1:
         self.connection = sqlite3.connect(path, isolation_level=None)
         self.connection.row_factory = sqlite3.Row
         self.connection.execute("PRAGMA foreign_keys = ON")
-        self.connection.executescript(MIGRATION.read_text(encoding="utf-8"))
+        for migration in MIGRATIONS:
+            self.connection.executescript(migration.read_text(encoding="utf-8"))
 
     def prepare(self, sql: str) -> LocalStatement:
         return LocalStatement(self, sql)

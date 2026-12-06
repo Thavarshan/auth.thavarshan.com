@@ -11,8 +11,8 @@ from auth_thavarshan_com.database import execute, fetch_one
 
 PUBLIC_USER_COLUMNS = (
     "id, first_name, last_name, email, phone, date_of_birth, is_active, "
-    "email_verified_at, phone_verified_at, last_login_at, created_at, "
-    "updated_at"
+    "is_admin, email_verified_at, phone_verified_at, last_login_at, "
+    "created_at, updated_at"
 )
 
 _PHONE_PATTERN = re.compile(r"^\+?[0-9 ()\-\.]+$")
@@ -69,8 +69,9 @@ async def find_user_by_email(db: Any, email: str) -> dict[str, Any] | None:
     return await fetch_one(
         db,
         "SELECT id, first_name, last_name, email, phone, password_hash, "
-        "date_of_birth, is_active, email_verified_at, phone_verified_at, "
-        "last_login_at, created_at, updated_at FROM users WHERE email = ?",
+        "date_of_birth, is_active, is_admin, email_verified_at, "
+        "phone_verified_at, last_login_at, created_at, updated_at "
+        "FROM users WHERE email = ?",
         (normalize_email(email),),
     )
 

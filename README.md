@@ -42,16 +42,17 @@ access is through parameterized D1 prepared statements.
 ```text
 .
 ├── .dev.vars.example
-├── .github/workflows/
-│   ├── ci.yml
-│   └── deploy.yml
+├── .github/workflows/ci.yml
 ├── docs/
 │   ├── api.md
 │   └── usage.md
 ├── Makefile
 ├── migrations/
-│   └── 0001_initial.sql
+│   ├── 0001_initial.sql
+│   └── 0002_admin.sql
 ├── pyproject.toml
+├── scripts/
+│   └── seed_admin.py
 ├── src/
 │   └── auth_thavarshan_com/
 │       ├── __init__.py
@@ -197,13 +198,16 @@ Do not apply remote migrations until the target database is confirmed.
 ### Schema
 
 - `users`: UUID primary key, names, unique email, phone, Argon2id password
-  hash, optional date of birth, active flag, verification/login timestamps.
+  hash, optional date of birth, active flag, admin flag, verification/login
+  timestamps.
 - `sessions`: refresh-token session family, SHA-256 token hash, expiry,
   revocation, replacement session, user foreign key.
 - `email_verification_tokens`: single-use SHA-256 token hash, expiry, used
   timestamp, user foreign key.
 
 Foreign keys are enabled and cascading deletes are used for user-owned rows.
+Admin accounts are protected by triggers from deletion, deactivation, and
+demotion.
 
 ## API
 
@@ -395,7 +399,7 @@ uv run pytest
 
 Current local results:
 
-- `86 passed`
+- `90 passed`
 - Coverage `99.38%` with a required minimum of `90%`
 - Ruff checks pass
 - Ruff format check passes
@@ -409,7 +413,7 @@ The Worker runtime is smoke-tested separately with `pywrangler dev`. A local
 smoke test has verified `GET /health` and the registration, verification,
 login, `/me`, JWKS, and refresh flows against the local D1 database.
 
-## CI
+## CI and deployments
 
 `.github/workflows/ci.yml` runs on pushes and pull requests to `main`:
 
@@ -420,22 +424,20 @@ login, `/me`, JWKS, and refresh flows against the local D1 database.
 - Pytest with coverage
 - A Worker smoke test that runs `pywrangler sync` and checks `GET /health`
 
-CI does not require Cloudflare credentials and does not deploy.
+The workflow then runs a `ci-gate` job that succeeds only when both jobs pass.
+On pushes to `main`, a `deploy-check` job verifies the Cloudflare secrets before
+the `deploy` job runs. Pull requests never deploy.
 
-## Deployment tracking
-
-`.github/workflows/deploy.yml` is a manual production deployment workflow. It
-targets the `production` GitHub Environment, applies remote D1 migrations,
-deploys with `pywrangler deploy`, verifies `/health`, and records each run as a
-GitHub deployment.
-
-Before using it, add these repository secrets:
+The deploy job targets the `production` GitHub Environment, applies remote D1
+migrations, deploys with `pywrangler deploy`, verifies `/health`, and records a
+GitHub deployment. Add these repository secrets:
 
 - `CLOUDFLARE_API_TOKEN` with Workers Scripts:Edit, D1:Edit, Workers Routes:Edit, Zone:Read, and DNS:Edit permissions for `thavarshan.com`.
 - `CLOUDFLARE_ACCOUNT_ID`.
 
-Run it from **Actions → Deploy → Run workflow**. Configure required reviewers
-on the `production` environment if deployments should require approval.
+If `CLOUDFLARE_API_TOKEN` is missing, deployment is skipped with a warning and
+CI still passes. Configure required reviewers on the `production` environment
+if deployments should require approval.
 
 ## Deployment
 
@@ -465,11 +467,36 @@ on the `production` environment if deployments should require approval.
    curl https://auth.thavarshan.com/health
    ```
 
-You can also deploy through the GitHub Actions `Deploy` workflow described
-above. Both paths use the same `pywrangler deploy` command.
+The CI workflow also deploys to production on `main` after all checks pass and
+the Cloudflare secrets are present. Both paths use the same
+`pywrangler deploy` command.
 
 Do not deploy with the placeholder D1 ID, missing JWT key, or missing
 production email configuration.
+
+## Admin seeding
+
+`scripts/seed_admin.py` creates or updates a permanent admin account. It reads
+credentials from environment variables, hashes the password with Argon2id, and
+applies an upsert to D1. Never commit admin credentials.
+
+```bash
+export ADMIN_EMAIL="admin@example.com"
+export ADMIN_PASSWORD="use-a-strong-password"
+export ADMIN_FIRST_NAME="Admin"
+export ADMIN_LAST_NAME="User"
+export ADMIN_PHONE="+15555550123"
+
+uv run python scripts/seed_admin.py --remote
+```
+
+The seeded account is active, email-verified, and protected from deletion,
+deactivation, and demotion by database triggers. Running the script again
+updates the password and profile without creating a duplicate account.
+
+The password is checked against the registration policy and a warning is
+printed if it is too weak, but the account is still seeded so existing
+credentials can be managed deliberately.
 
 ## Free-plan considerations
 

@@ -84,3 +84,95 @@ jobs:
       - name: Stop Worker
         if: always()
         run: kill "$(cat worker.pid)" || true
+
+  ci-gate:
+    name: CI gate
+    needs: [quality, worker-smoke]
+    if: always()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verify all CI checks passed
+        run: |
+          test "${{ needs.quality.result }}" = "success"
+          test "${{ needs.worker-smoke.result }}" = "success"
+
+  deploy-check:
+    name: Deployment credentials
+    needs: ci-gate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+
+    steps:
+      - name: Check Cloudflare credentials
+        id: check
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Cloudflare deployment secrets are not configured; skipping deployment."
+          fi
+
+  deploy:
+    name: Deploy production
+    needs: [ci-gate, deploy-check]
+    if: needs.deploy-check.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    environment:
+      name: production
+      url: https://auth.thavarshan.com
+    permissions:
+      contents: read
+      deployments: write
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.13 3.14
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: uv sync --locked --all-groups
+
+      - name: Vendor Worker dependencies
+        run: uv run --no-sync pywrangler sync
+
+      - name: Apply remote D1 migrations
+        run: uv run --no-sync pywrangler d1 migrations apply auth-thavarshan-com --remote --force
+
+      - name: Deploy Worker
+        run: uv run --no-sync pywrangler deploy
+
+      - name: Verify production health
+        run: |
+          for _ in $(seq 1 30); do
+            if curl -fsS https://auth.thavarshan.com/health; then
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1

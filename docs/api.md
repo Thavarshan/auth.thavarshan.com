@@ -52,7 +52,7 @@ the [Usage Guide](usage.md) are the API contract.
 - Timestamps are UTC ISO 8601 strings with second precision and a `Z` suffix,
   for example `2026-12-06T01:37:04Z`.
 - IDs are UUID strings.
-- `is_active` is a boolean.
+- `is_active` and `is_admin` are booleans.
 - `null` is used for absent optional values.
 
 ### Authentication header
@@ -231,6 +231,7 @@ curl -X POST https://auth.thavarshan.com/v1/auth/register \
     "phone": "+14155552671",
     "date_of_birth": "1990-01-02",
     "is_active": true,
+    "is_admin": false,
     "email_verified_at": null,
     "phone_verified_at": null,
     "last_login_at": null,
@@ -506,6 +507,7 @@ curl https://auth.thavarshan.com/v1/auth/me \
   "phone": "+14155552671",
   "date_of_birth": "1990-01-02",
   "is_active": true,
+  "is_admin": false,
   "email_verified_at": "2026-12-06T01:37:04Z",
   "phone_verified_at": null,
   "last_login_at": "2026-12-06T01:37:04Z",
@@ -580,11 +582,16 @@ Cache-Control: public, max-age=300
 | `phone` | string | Normalized `+digits` phone number. |
 | `date_of_birth` | string or null | `YYYY-MM-DD`. |
 | `is_active` | boolean | Whether the account is active. |
+| `is_admin` | boolean | Whether the account has permanent admin status. |
 | `email_verified_at` | string or null | UTC ISO 8601 timestamp. |
 | `phone_verified_at` | string or null | Always `null` in v1. |
 | `last_login_at` | string or null | UTC ISO 8601 timestamp. |
 | `created_at` | string | UTC ISO 8601 timestamp. |
 | `updated_at` | string | UTC ISO 8601 timestamp. |
+
+Admin accounts are protected by database triggers from deletion, deactivation,
+and demotion. The admin flag is exposed in profile responses but is not included
+in JWT claims.
 
 ### `RegisterResponse`
 

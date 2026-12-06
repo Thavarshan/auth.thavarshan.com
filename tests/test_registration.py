@@ -25,6 +25,7 @@ async def test_register_creates_unverified_user(
     assert user["date_of_birth"] == "1990-01-02"
     assert user["email_verified_at"] is None
     assert user["is_active"] is True
+    assert user["is_admin"] is False
     assert "password" not in user
     assert "password_hash" not in user
     assert len(outbox) == 1
