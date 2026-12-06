@@ -566,17 +566,21 @@ The `deploy` job in `.github/workflows/ci.yml` deploys production from GitHub
 and records each run in the repository's Deployments and `production`
 environment.
 
-Add these repository secrets first:
+Add this repository secret first:
 
 - `CLOUDFLARE_API_TOKEN`: API token with Workers Scripts:Edit, D1:Edit, Workers Routes:Edit, Zone:Read, and DNS:Edit for `thavarshan.com`.
-- `CLOUDFLARE_ACCOUNT_ID`: Cloudflare account ID.
+
+Set this `production` environment variable:
+
+- `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account that owns the Worker and D1
+  database. This is an identifier, not a secret.
 
 On every push to `main`, the workflow:
 
 1. Runs all CI checks.
 2. Fails the `ci-gate` job if any check fails.
-3. Checks for the Cloudflare secrets.
-4. Checks out `main`.
+3. Checks for the API token and production account ID.
+4. Checks out the approved commit.
 5. Installs Python, Node, and locked dependencies.
 6. Runs `pywrangler sync`.
 7. Applies remote D1 migrations.
@@ -605,7 +609,8 @@ manual `pywrangler deploy` path remains available for break-glass deployments.
 - [ ] Registration, verification, login, refresh, logout, and `/me` tested.
 - [ ] Logs checked for unexpected errors.
 - [ ] Access-token TTL and refresh-token TTL accepted by clients.
-- [ ] `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets set.
+- [ ] `CLOUDFLARE_API_TOKEN` repository secret set.
+- [ ] `CLOUDFLARE_ACCOUNT_ID` production environment variable set.
 - [ ] `production` GitHub Environment configured with required reviewers.
 - [ ] Permanent admin seeded with `scripts/seed_admin.py`.
 

@@ -425,15 +425,19 @@ login, `/me`, JWKS, and refresh flows against the local D1 database.
 - A Worker smoke test that runs `pywrangler sync` and checks `GET /health`
 
 The workflow then runs a `ci-gate` job that succeeds only when both jobs pass.
-On pushes to `main`, a `deploy-check` job verifies the Cloudflare secrets before
-the `deploy` job runs. Pull requests never deploy.
+On pushes to `main`, a `deploy-check` job verifies the Cloudflare API token
+before the `deploy` job runs. Pull requests never deploy.
 
 The deploy job targets the `production` GitHub Environment, applies remote D1
 migrations, deploys with `pywrangler deploy`, verifies `/health`, and records a
-GitHub deployment. Add these repository secrets:
+GitHub deployment. Add this repository secret:
 
 - `CLOUDFLARE_API_TOKEN` with Workers Scripts:Edit, D1:Edit, Workers Routes:Edit, Zone:Read, and DNS:Edit permissions for `thavarshan.com`.
-- `CLOUDFLARE_ACCOUNT_ID`.
+
+Set this `production` environment variable:
+
+- `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account ID. This is an identifier,
+  not a secret.
 
 If `CLOUDFLARE_API_TOKEN` is missing, deployment is skipped with a warning and
 CI still passes. Configure required reviewers on the `production` environment
