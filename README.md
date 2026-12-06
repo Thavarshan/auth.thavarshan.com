@@ -7,6 +7,13 @@ Python Worker. It uses Cloudflare D1 for persistence, Ed25519-signed JWTs,
 Argon2id password hashing, rotating refresh tokens, and email verification
 through Resend.
 
+## Documentation
+
+- [Usage Guide](docs/usage.md): setup, configuration, client integration,
+  deployment, operations, and troubleshooting.
+- [API Reference](docs/api.md): endpoint contracts, data models, validation
+  rules, tokens, and error codes.
+
 ## Stack
 
 - Python 3.13
@@ -36,6 +43,9 @@ access is through parameterized D1 prepared statements.
 .
 ├── .dev.vars.example
 ├── .github/workflows/ci.yml
+├── docs/
+│   ├── api.md
+│   └── usage.md
 ├── Makefile
 ├── migrations/
 │   └── 0001_initial.sql
@@ -194,6 +204,9 @@ Do not apply remote migrations until the target database is confirmed.
 Foreign keys are enabled and cascading deletes are used for user-owned rows.
 
 ## API
+
+See the [API Reference](docs/api.md) for full request/response schemas, error
+codes, and validation rules.
 
 All responses use JSON. Errors use:
 

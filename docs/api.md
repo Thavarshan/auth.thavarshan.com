@@ -1,0 +1,762 @@
+# API Reference
+
+Base URL:
+
+- Production: `https://auth.thavarshan.com`
+- Local: `http://127.0.0.1:8787`
+
+All endpoints are versioned under `/v1` except `/health` and
+`/.well-known/jwks.json`.
+
+This service does not expose OpenAPI, Swagger UI, or Redoc. This document and
+the [Usage Guide](usage.md) are the API contract.
+
+## Contents
+
+- [Conventions](#conventions)
+- [Authentication](#authentication)
+- [Errors](#errors)
+- [Endpoint summary](#endpoint-summary)
+- [Health](#health)
+- [Register](#register)
+- [Verify email](#verify-email)
+- [Login](#login)
+- [Refresh](#refresh)
+- [Logout](#logout)
+- [Logout all sessions](#logout-all-sessions)
+- [Current user](#current-user)
+- [JWKS](#jwks)
+- [Data models](#data-models)
+- [Validation rules](#validation-rules)
+- [Tokens](#tokens)
+- [Security headers](#security-headers)
+- [CORS](#cors)
+- [Rate limiting](#rate-limiting)
+- [Versioning](#versioning)
+- [Out of scope](#out-of-scope)
+
+## Conventions
+
+### Request format
+
+- Send JSON bodies with `Content-Type: application/json`.
+- Request bodies are limited to 16 KiB. Larger bodies return
+  `413 payload_too_large`.
+- Unknown request fields are rejected with `422 validation_error`.
+- There are no cookies. Tokens are sent in JSON bodies or the
+  `Authorization` header.
+
+### Response format
+
+- Successful responses are JSON except `204 No Content` responses.
+- Timestamps are UTC ISO 8601 strings with second precision and a `Z` suffix,
+  for example `2026-12-06T01:37:04Z`.
+- IDs are UUID strings.
+- `is_active` is a boolean.
+- `null` is used for absent optional values.
+
+### Authentication header
+
+Protected endpoints use:
+
+```http
+Authorization: Bearer <access_token>
+```
+
+The scheme is case-insensitive. A missing or empty token returns
+`401 missing_token`. An invalid, expired, or incorrectly signed token returns
+`401 invalid_token`.
+
+## Authentication
+
+The service issues two tokens on login and refresh:
+
+- A short-lived JWT access token, valid for 15 minutes.
+- A single-use opaque refresh token, valid for 30 days.
+
+Use the access token for authenticated API calls. Use the refresh token only
+to obtain a new token pair at `POST /v1/auth/refresh`.
+
+Access tokens are stateless. The service verifies them locally with the active
+Ed25519 public key and does not query D1 for every request. Logout revokes
+refresh sessions; it does not revoke an already-issued access token.
+
+## Errors
+
+All errors use this shape:
+
+```json
+{
+  "error": {
+    "code": "invalid_credentials",
+    "message": "Invalid email or password"
+  }
+}
+```
+
+Validation errors include a `fields` array:
+
+```json
+{
+  "error": {
+    "code": "validation_error",
+    "message": "Request validation failed",
+    "fields": [
+      {
+        "field": "email",
+        "message": "value is not a valid email address"
+      }
+    ]
+  }
+}
+```
+
+### Error codes
+
+| Code | HTTP status | Meaning |
+| --- | --- | --- |
+| `validation_error` | `422` | Request body, query, or path validation failed. |
+| `payload_too_large` | `413` | Request body exceeds 16 KiB. |
+| `email_in_use` | `409` | An account with this email already exists. |
+| `email_delivery_failed` | `503` | Verification email could not be sent. |
+| `invalid_verification_token` | `400` | Verification token is invalid, expired, or already used. |
+| `invalid_credentials` | `401` | Email or password is incorrect. |
+| `email_not_verified` | `403` | The account exists but the email is not verified. |
+| `account_inactive` | `403` | The account is deactivated. |
+| `invalid_refresh_token` | `401` | Refresh token is invalid, expired, revoked, reused, or belongs to an inactive user. |
+| `missing_token` | `401` | The `Authorization` header is missing or empty. |
+| `invalid_token` | `401` | The access token is invalid or expired. |
+| `internal_error` | `500` | Unexpected server error. Internals are not exposed. |
+
+### Status codes
+
+| Status | Usage |
+| --- | --- |
+| `200 OK` | Successful read or token operation. |
+| `201 Created` | Registration succeeded. |
+| `204 No Content` | Logout succeeded. |
+| `400 Bad Request` | Invalid verification token. |
+| `401 Unauthorized` | Authentication or refresh failure. |
+| `403 Forbidden` | Email not verified or account inactive. |
+| `409 Conflict` | Duplicate email. |
+| `413 Payload Too Large` | Body exceeds the limit. |
+| `422 Unprocessable Entity` | Validation failure. |
+| `500 Internal Server Error` | Unexpected failure. |
+| `503 Service Unavailable` | Email delivery is unavailable or misconfigured. |
+
+## Endpoint summary
+
+| Method | Path | Authentication | Success |
+| --- | --- | --- | --- |
+| `GET` | `/health` | None | `200` |
+| `POST` | `/v1/auth/register` | None | `201` |
+| `POST` | `/v1/auth/verify-email` | None | `200` |
+| `POST` | `/v1/auth/login` | None | `200` |
+| `POST` | `/v1/auth/refresh` | Refresh token in body | `200` |
+| `POST` | `/v1/auth/logout` | Refresh token in body | `204` |
+| `POST` | `/v1/auth/logout-all` | Bearer access token | `204` |
+| `GET` | `/v1/auth/me` | Bearer access token | `200` |
+| `GET` | `/.well-known/jwks.json` | None | `200` |
+
+## Health
+
+### `GET /health`
+
+Liveness check. Does not query D1.
+
+**Authentication:** none.
+
+**Request body:** none.
+
+**Success:** `200 OK`
+
+```json
+{
+  "status": "ok"
+}
+```
+
+**Errors:** none expected.
+
+**Notes:**
+
+- This endpoint is suitable for uptime checks.
+- It does not prove that D1 or email delivery is configured.
+
+## Register
+
+### `POST /v1/auth/register`
+
+Create an unverified user and send an email verification message.
+
+**Authentication:** none.
+
+**Request body:**
+
+| Field | Type | Required | Rules |
+| --- | --- | --- | --- |
+| `first_name` | string | Yes | 1–100 characters after whitespace normalization; no control characters. |
+| `last_name` | string | Yes | 1–100 characters after whitespace normalization; no control characters. |
+| `email` | string | Yes | Valid email address; stored lowercase; must be unique. |
+| `phone` | string | Yes | 1–32 input characters; normalized to `+digits`; 8–15 digits; must not start with `0`. |
+| `password` | string | Yes | 12–128 characters; at least 3 of lowercase, uppercase, digit, symbol; not a known common password. |
+| `date_of_birth` | string or null | No | `YYYY-MM-DD`; not in the future; year 1900 or later. |
+
+Unknown fields are rejected.
+
+**Example request:**
+
+```bash
+curl -X POST https://auth.thavarshan.com/v1/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "first_name": "Ada",
+    "last_name": "Lovelace",
+    "email": "ada@example.com",
+    "phone": "+14155552671",
+    "password": "Str0ng-Passw0rd!2026",
+    "date_of_birth": "1990-01-02"
+  }'
+```
+
+**Success:** `201 Created`
+
+```json
+{
+  "user": {
+    "id": "2e4902a9-e68e-4035-ab6f-6de966a6d7b1",
+    "first_name": "Ada",
+    "last_name": "Lovelace",
+    "email": "ada@example.com",
+    "phone": "+14155552671",
+    "date_of_birth": "1990-01-02",
+    "is_active": true,
+    "email_verified_at": null,
+    "phone_verified_at": null,
+    "last_login_at": null,
+    "created_at": "2026-12-06T01:36:59Z",
+    "updated_at": "2026-12-06T01:36:59Z"
+  },
+  "email_verification_sent": true
+}
+```
+
+**Errors:**
+
+| Status | Code | Cause |
+| --- | --- | --- |
+| `409` | `email_in_use` | Email already registered. |
+| `413` | `payload_too_large` | Body exceeds 16 KiB. |
+| `422` | `validation_error` | Invalid or unknown fields. |
+| `503` | `email_delivery_failed` | Verification email could not be sent. |
+
+**Notes:**
+
+- Registration does not return tokens. The user must verify email and log in.
+- In production, if email delivery fails, the created user is rolled back.
+- In development, `email_verification_sent` is `false` and the verification URL
+  is logged instead of sent.
+- Phone numbers are stored but not verified. `phone_verified_at` remains
+  `null`.
+- There is no resend-verification endpoint in v1.
+
+## Verify email
+
+### `POST /v1/auth/verify-email`
+
+Consume a single-use email verification token.
+
+**Authentication:** none.
+
+**Request body:**
+
+| Field | Type | Required | Rules |
+| --- | --- | --- | --- |
+| `token` | string | Yes | 16–512 characters. |
+
+**Example request:**
+
+```bash
+curl -X POST https://auth.thavarshan.com/v1/auth/verify-email \
+  -H 'Content-Type: application/json' \
+  -d '{"token":"verification-token-from-email"}'
+```
+
+**Success:** `200 OK`
+
+```json
+{
+  "message": "Email verified"
+}
+```
+
+**Errors:**
+
+| Status | Code | Cause |
+| --- | --- | --- |
+| `400` | `invalid_verification_token` | Token is unknown, expired, or already used. |
+| `413` | `payload_too_large` | Body exceeds 16 KiB. |
+| `422` | `validation_error` | Missing or malformed token field. |
+
+**Notes:**
+
+- Tokens expire after 24 hours.
+- A successful verification marks every unused verification token for the user
+  as used.
+- Verification does not issue tokens or log the user in.
+
+## Login
+
+### `POST /v1/auth/login`
+
+Authenticate a verified, active user and create a new refresh session.
+
+**Authentication:** none.
+
+**Request body:**
+
+| Field | Type | Required | Rules |
+| --- | --- | --- | --- |
+| `email` | string | Yes | Valid email address. Lookup is case-insensitive. |
+| `password` | string | Yes | 1–256 characters. |
+
+**Example request:**
+
+```bash
+curl -X POST https://auth.thavarshan.com/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"ada@example.com","password":"Str0ng-Passw0rd!2026"}'
+```
+
+**Success:** `200 OK`
+
+```json
+{
+  "access_token": "eyJhbGciOiJFZERTQSIsImtpZCI6Ii4uLiIsInR5cCI6IkpXVCJ9...",
+  "refresh_token": "opaque-refresh-token",
+  "token_type": "Bearer",
+  "expires_in": 900
+}
+```
+
+**Errors:**
+
+| Status | Code | Cause |
+| --- | --- | --- |
+| `401` | `invalid_credentials` | Email or password is incorrect. |
+| `403` | `email_not_verified` | Email has not been verified. |
+| `403` | `account_inactive` | Account is deactivated. |
+| `413` | `payload_too_large` | Body exceeds 16 KiB. |
+| `422` | `validation_error` | Invalid or unknown fields. |
+
+**Notes:**
+
+- Invalid credentials are intentionally generic.
+- Unknown accounts perform a dummy Argon2 verification to reduce timing
+  differences.
+- A successful login updates `last_login_at` and creates a new session family.
+- `expires_in` is always `900` seconds.
+
+## Refresh
+
+### `POST /v1/auth/refresh`
+
+Rotate a refresh token and issue a new token pair.
+
+**Authentication:** refresh token in the request body.
+
+**Request body:**
+
+| Field | Type | Required | Rules |
+| --- | --- | --- | --- |
+| `refresh_token` | string | Yes | 16–512 characters. |
+
+**Example request:**
+
+```bash
+curl -X POST https://auth.thavarshan.com/v1/auth/refresh \
+  -H 'Content-Type: application/json' \
+  -d '{"refresh_token":"opaque-refresh-token"}'
+```
+
+**Success:** `200 OK`
+
+```json
+{
+  "access_token": "eyJhbGciOiJFZERTQSIsImtpZCI6Ii4uLiIsInR5cCI6IkpXVCJ9...",
+  "refresh_token": "new-opaque-refresh-token",
+  "token_type": "Bearer",
+  "expires_in": 900
+}
+```
+
+**Errors:**
+
+| Status | Code | Cause |
+| --- | --- | --- |
+| `401` | `invalid_refresh_token` | Token is unknown, expired, revoked, reused, or belongs to an inactive user. |
+| `413` | `payload_too_large` | Body exceeds 16 KiB. |
+| `422` | `validation_error` | Missing or malformed token field. |
+
+**Notes:**
+
+- Refresh tokens are single-use.
+- Rotation is atomic.
+- Reuse or a concurrent refresh race revokes the entire session family.
+- Clients must serialize refresh calls. Do not send concurrent refreshes with
+  the same token.
+- After a failed refresh, clear the session and require login.
+
+## Logout
+
+### `POST /v1/auth/logout`
+
+Revoke the session identified by a refresh token.
+
+**Authentication:** refresh token in the request body.
+
+**Request body:**
+
+| Field | Type | Required | Rules |
+| --- | --- | --- | --- |
+| `refresh_token` | string | Yes | 16–512 characters. |
+
+**Example request:**
+
+```bash
+curl -X POST https://auth.thavarshan.com/v1/auth/logout \
+  -H 'Content-Type: application/json' \
+  -d '{"refresh_token":"opaque-refresh-token"}'
+```
+
+**Success:** `204 No Content`
+
+**Errors:**
+
+| Status | Code | Cause |
+| --- | --- | --- |
+| `413` | `payload_too_large` | Body exceeds 16 KiB. |
+| `422` | `validation_error` | Missing or malformed token field. |
+
+**Notes:**
+
+- Logout is idempotent.
+- Well-formed unknown, expired, or already revoked tokens still return `204`.
+- Only the session family identified by the token is affected.
+- Existing access tokens remain valid until expiry.
+
+## Logout all sessions
+
+### `POST /v1/auth/logout-all`
+
+Revoke every active refresh session for the authenticated user.
+
+**Authentication:** Bearer access token.
+
+**Request body:** none.
+
+**Example request:**
+
+```bash
+curl -X POST https://auth.thavarshan.com/v1/auth/logout-all \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+**Success:** `204 No Content`
+
+**Errors:**
+
+| Status | Code | Cause |
+| --- | --- | --- |
+| `401` | `missing_token` | Missing or empty `Authorization` header. |
+| `401` | `invalid_token` | Invalid or expired access token. |
+| `413` | `payload_too_large` | Body exceeds 16 KiB. |
+
+**Notes:**
+
+- Revokes refresh sessions only.
+- Existing access tokens remain valid until expiry.
+- This endpoint does not require a refresh token.
+
+## Current user
+
+### `GET /v1/auth/me`
+
+Return the authenticated user's public profile.
+
+**Authentication:** Bearer access token.
+
+**Request body:** none.
+
+**Example request:**
+
+```bash
+curl https://auth.thavarshan.com/v1/auth/me \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+**Success:** `200 OK`
+
+```json
+{
+  "id": "2e4902a9-e68e-4035-ab6f-6de966a6d7b1",
+  "first_name": "Ada",
+  "last_name": "Lovelace",
+  "email": "ada@example.com",
+  "phone": "+14155552671",
+  "date_of_birth": "1990-01-02",
+  "is_active": true,
+  "email_verified_at": "2026-12-06T01:37:04Z",
+  "phone_verified_at": null,
+  "last_login_at": "2026-12-06T01:37:04Z",
+  "created_at": "2026-12-06T01:36:59Z",
+  "updated_at": "2026-12-06T01:37:04Z"
+}
+```
+
+**Errors:**
+
+| Status | Code | Cause |
+| --- | --- | --- |
+| `401` | `missing_token` | Missing or empty `Authorization` header. |
+| `401` | `invalid_token` | Invalid or expired access token, or user no longer exists. |
+| `403` | `account_inactive` | User is deactivated. |
+
+**Notes:**
+
+- This endpoint queries D1 to load the current profile and active status.
+- The response never includes the password hash.
+
+## JWKS
+
+### `GET /.well-known/jwks.json`
+
+Return the public Ed25519 keys used to verify access tokens.
+
+**Authentication:** none.
+
+**Request body:** none.
+
+**Success:** `200 OK`
+
+```json
+{
+  "keys": [
+    {
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "x": "base64url-public-key",
+      "kid": "key-id",
+      "use": "sig",
+      "alg": "EdDSA"
+    }
+  ]
+}
+```
+
+**Headers:**
+
+```http
+Cache-Control: public, max-age=300
+```
+
+**Notes:**
+
+- Includes the active signing key and any keys in
+  `JWT_ADDITIONAL_PUBLIC_KEYS`.
+- Consumers should select the key whose `kid` matches the JWT header.
+- The endpoint is public and safe to cache.
+
+## Data models
+
+### `UserResponse`
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | User UUID. |
+| `first_name` | string | Normalized first name. |
+| `last_name` | string | Normalized last name. |
+| `email` | string | Lowercase email address. |
+| `phone` | string | Normalized `+digits` phone number. |
+| `date_of_birth` | string or null | `YYYY-MM-DD`. |
+| `is_active` | boolean | Whether the account is active. |
+| `email_verified_at` | string or null | UTC ISO 8601 timestamp. |
+| `phone_verified_at` | string or null | Always `null` in v1. |
+| `last_login_at` | string or null | UTC ISO 8601 timestamp. |
+| `created_at` | string | UTC ISO 8601 timestamp. |
+| `updated_at` | string | UTC ISO 8601 timestamp. |
+
+### `RegisterResponse`
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `user` | `UserResponse` | Newly created user. |
+| `email_verification_sent` | boolean | `true` when email delivery was attempted successfully. |
+
+### `TokenResponse`
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `access_token` | string | Ed25519-signed JWT. |
+| `refresh_token` | string | Opaque single-use refresh token. |
+| `token_type` | string | Always `Bearer`. |
+| `expires_in` | integer | Access-token lifetime in seconds. Always `900`. |
+
+### `MessageResponse`
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `message` | string | Human-readable success message. |
+
+### `ErrorResponse`
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `error.code` | string | Stable machine-readable error code. |
+| `error.message` | string | Human-readable message. |
+| `error.fields` | array or absent | Validation errors: `{field, message}` objects. |
+
+## Validation rules
+
+### Names
+
+- Leading and trailing whitespace is removed.
+- Internal whitespace runs are collapsed to a single space.
+- Empty names are rejected.
+- Maximum length is 100 characters.
+- Control characters are rejected.
+
+### Email
+
+- Must be a valid email address.
+- Stored and looked up in lowercase.
+- Must be unique.
+
+### Phone
+
+- Input may include `+`, digits, spaces, parentheses, hyphens, and dots.
+- Non-digit characters are removed for storage.
+- Stored as `+` followed by 8–15 digits.
+- The first digit must not be `0`.
+- Phone is not verified and is not used for login.
+
+### Password
+
+- Minimum 12 characters.
+- Maximum 128 characters.
+- Must contain at least three of:
+  - Lowercase letter.
+  - Uppercase letter.
+  - Digit.
+  - Symbol from ASCII punctuation.
+- Known common passwords are rejected.
+
+### Date of birth
+
+- Optional.
+- Must be a real calendar date in `YYYY-MM-DD`.
+- Must not be in the future.
+- Year must be 1900 or later.
+
+## Tokens
+
+### Access token
+
+- Type: JWT.
+- Algorithm: EdDSA / Ed25519.
+- Lifetime: 15 minutes.
+- Header: `alg`, `kid`, `typ`.
+- Claims:
+
+| Claim | Meaning |
+| --- | --- |
+| `sub` | User UUID. |
+| `iss` | Configured issuer. |
+| `aud` | Configured audience. |
+| `iat` | Issued-at Unix timestamp. |
+| `exp` | Expiry Unix timestamp. |
+| `jti` | Random UUID. |
+
+Access tokens contain no personally identifiable information beyond the user
+ID.
+
+### Refresh token
+
+- Opaque random string generated from 48 random bytes.
+- Lifetime: 30 days from issue or rotation.
+- Stored as a SHA-256 hex hash.
+- Single-use.
+- Rotation creates a replacement session in the same family.
+- Reuse or concurrent use revokes the family.
+
+### Email verification token
+
+- Opaque random string generated from 32 random bytes.
+- Lifetime: 24 hours.
+- Stored as a SHA-256 hex hash.
+- Single-use.
+- Successful verification marks all unused tokens for the user as used.
+
+## Security headers
+
+Successful and error responses include:
+
+| Header | Value |
+| --- | --- |
+| `Cache-Control` | `no-store` unless explicitly set by the endpoint. |
+| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` |
+| `Content-Security-Policy` | `default-src 'none'; frame-ancestors 'none'` |
+| `Referrer-Policy` | `no-referrer` |
+| `X-Content-Type-Options` | `nosniff` |
+| `X-Frame-Options` | `DENY` |
+
+JWKS responses set `Cache-Control: public, max-age=300`.
+
+## CORS
+
+CORS is deny-by-default. Allowed origins are configured with
+`CORS_ALLOW_ORIGINS` as a comma-separated list of exact origins.
+
+For allowed origins:
+
+- `Access-Control-Allow-Origin` is set to the request origin.
+- `Vary: Origin` is set.
+- Allowed headers: `Authorization, Content-Type`.
+- Allowed methods: `GET, POST, OPTIONS`.
+- Preflight cache: 600 seconds.
+
+Preflight requests return `204`. Disallowed origins do not receive CORS
+headers.
+
+The API does not use cookies or credentials.
+
+## Rate limiting
+
+The application does not implement rate limiting. Use Cloudflare WAF
+rate-limiting rules for registration, login, refresh, and verification
+endpoints. Apply limits per IP and, where appropriate, per normalized email or
+account.
+
+## Versioning
+
+- Public auth endpoints are under `/v1`.
+- Additive changes, such as new response fields, may be introduced within
+  `/v1`.
+- Breaking changes will use a new path version.
+- There is no OpenAPI document; this reference is the contract.
+
+## Out of scope
+
+The following are not part of the v1 API:
+
+- Password reset.
+- Resend verification email.
+- SMS or phone verification.
+- MFA/TOTP.
+- OAuth or social login.
+- Account deletion or profile updates.
+- Admin or user-management endpoints.
+- Pagination or bulk listing.
+- Idempotency keys.
+- Access-token revocation before expiry.
+- OpenAPI/Swagger UI.
