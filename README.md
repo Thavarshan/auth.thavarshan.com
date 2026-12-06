@@ -41,7 +41,7 @@ email protocols, and D1 access uses parameterized prepared statements.
 
 ```text
 .
-├── .dev.vars.example
+├── .env.example
 ├── .github/workflows/ci.yml
 ├── docs/
 │   ├── api.md
@@ -106,7 +106,7 @@ through FastAPI dependencies. All exceptions are rendered by the centralized
 2. Create local environment variables:
 
    ```bash
-   cp .dev.vars.example .dev.vars
+   cp .env.example .env
    ```
 
 3. Generate an Ed25519 private key and place the base64 value in
@@ -152,6 +152,9 @@ through FastAPI dependencies. All exceptions are rendered by the centralized
 `pylock.toml` artifacts. They are ignored by Git.
 
 ## Environment variables
+
+Wrangler loads `.env` automatically during local development. Production
+values must be set as Worker secrets with `pywrangler secret put`.
 
 | Variable | Required | Description |
 | --- | --- | --- |

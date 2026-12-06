@@ -65,10 +65,10 @@ email delivery sit behind repository and email protocols.
 2. Create local environment variables:
 
    ```bash
-   cp .dev.vars.example .dev.vars
+   cp .env.example .env
    ```
 
-3. Generate an Ed25519 private key and set `JWT_PRIVATE_KEY` in `.dev.vars`.
+3. Generate an Ed25519 private key and set `JWT_PRIVATE_KEY` in `.env`.
    See [Generating an Ed25519 key](#generating-an-ed25519-key).
 
 4. Vendor Worker dependencies:
@@ -107,6 +107,9 @@ email delivery sit behind repository and email protocols.
 The local D1 state is stored under `.wrangler/state/v3/d1`.
 
 ## Environment variables
+
+Wrangler loads `.env` automatically during local development. Production
+values must be set as Worker secrets with `pywrangler secret put`.
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
@@ -218,7 +221,7 @@ curl http://127.0.0.1:8787/health
 curl http://127.0.0.1:8787/.well-known/jwks.json
 ```
 
-If `.dev.vars` is missing, JWT-dependent endpoints fail with a server error.
+If `.env` is missing, JWT-dependent endpoints fail with a server error.
 The health endpoint does not require the JWT key.
 
 ## Client integration
