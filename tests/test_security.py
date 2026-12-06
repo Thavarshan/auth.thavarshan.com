@@ -9,7 +9,10 @@ import httpx
 import jwt
 import pytest
 
-from auth_thavarshan_com import main, passwords, tokens
+from auth_thavarshan_com import main
+from auth_thavarshan_com.api import dependencies as api_dependencies
+from auth_thavarshan_com.core import passwords
+from auth_thavarshan_com.security import tokens
 from conftest import EnvMiddleware
 
 
@@ -125,7 +128,7 @@ async def test_unhandled_errors_do_not_leak_internals(
         def broken_db(request: Any) -> Any:
             raise RuntimeError("secret database detail")
 
-        monkeypatch.setattr(main, "get_db", broken_db)
+        monkeypatch.setattr(api_dependencies, "get_db", broken_db)
         response = await client.get(
             "/v1/auth/me",
             headers={"Authorization": f"Bearer {access_token}"},
@@ -159,28 +162,28 @@ def test_user_validation_helpers() -> None:
     """User normalization rejects malformed values."""
     from datetime import date, timedelta
 
-    from auth_thavarshan_com import users
+    from auth_thavarshan_com.core import validation
 
-    assert users.normalize_phone("+1 (415) 555-2671") == "+14155552671"
-    assert users.validate_date_of_birth(None) is None
-    assert users.is_unique_violation(Exception("UNIQUE constraint failed"))
-    assert not users.is_unique_violation(Exception("other error"))
+    assert validation.normalize_phone("+1 (415) 555-2671") == "+14155552671"
+    assert validation.validate_date_of_birth(None) is None
+    assert validation.is_unique_violation(Exception("UNIQUE constraint failed"))
+    assert not validation.is_unique_violation(Exception("other error"))
     with pytest.raises(ValueError):
-        users.normalize_name("")
+        validation.normalize_name("")
     with pytest.raises(ValueError):
-        users.normalize_name("x" * 101)
+        validation.normalize_name("x" * 101)
     with pytest.raises(ValueError):
-        users.normalize_name("a\x00b")
+        validation.normalize_name("a\x00b")
     with pytest.raises(ValueError):
-        users.normalize_phone("not-a-phone")
+        validation.normalize_phone("not-a-phone")
     with pytest.raises(ValueError):
-        users.normalize_phone("+123")
+        validation.normalize_phone("+123")
     with pytest.raises(ValueError):
-        users.normalize_phone("0123456789")
+        validation.normalize_phone("0123456789")
     with pytest.raises(ValueError):
-        users.validate_date_of_birth(date.today() + timedelta(days=1))
+        validation.validate_date_of_birth(date.today() + timedelta(days=1))
     with pytest.raises(ValueError):
-        users.validate_date_of_birth(date(1899, 1, 1))
+        validation.validate_date_of_birth(date(1899, 1, 1))
 
 
 def test_password_length_upper_bound() -> None:
@@ -193,16 +196,20 @@ def test_database_environment_helpers() -> None:
     """Environment and D1 helpers handle bindings and fallbacks."""
     from types import SimpleNamespace
 
-    from auth_thavarshan_com import database
+    from auth_thavarshan_com.api import dependencies
+    from auth_thavarshan_com.core import environment
+    from auth_thavarshan_com.db import d1
 
-    assert database.env_value({"A": " x "}, "A") == "x"
-    assert database.env_value(SimpleNamespace(A=1), "A") == "1"
-    assert database.env_value({}, "A", "default") == "default"
-    assert database.env_value({"A": ""}, "A", "default") == "default"
+    assert environment.env_value({"A": " x "}, "A") == "x"
+    assert environment.env_value(SimpleNamespace(A=1), "A") == "1"
+    assert environment.env_value({}, "A", "default") == "default"
+    assert environment.env_value({"A": ""}, "A", "default") == "default"
     with pytest.raises(RuntimeError):
-        database.get_env(SimpleNamespace(scope={}))  # type: ignore[arg-type]
+        dependencies.get_env(
+            SimpleNamespace(scope={})  # type: ignore[arg-type]
+        )
     with pytest.raises(RuntimeError):
-        database.get_db(
+        dependencies.get_db(
             SimpleNamespace(scope={"env": {}})  # type: ignore[arg-type]
         )
 
@@ -210,23 +217,21 @@ def test_database_environment_helpers() -> None:
         def to_py(self) -> dict[str, int]:
             return {"a": 1}
 
-    assert database.to_python(Proxy()) == {"a": 1}
-    assert database.to_python(None) is None
-    assert database.to_python(3) == 3
-    assert database.result_changes(SimpleNamespace(meta={"changes": 2})) == 2
-    assert database.result_changes(SimpleNamespace(meta=None)) == 0
-    assert database.result_changes(SimpleNamespace()) == 0
+    assert d1.to_python(Proxy()) == {"a": 1}
+    assert d1.to_python(None) is None
+    assert d1.to_python(3) == 3
+    assert d1.result_changes(SimpleNamespace(meta={"changes": 2})) == 2
+    assert d1.result_changes(SimpleNamespace(meta=None)) == 0
+    assert d1.result_changes(SimpleNamespace()) == 0
 
 
 async def test_fetch_all_and_batch_helpers(env: Any) -> None:
     """The D1 helper wrappers return Python data structures."""
-    from auth_thavarshan_com import database
+    from auth_thavarshan_com.db import d1
 
-    rows = await database.fetch_all(env.DB, "SELECT 1 AS x")
+    rows = await d1.fetch_all(env.DB, "SELECT 1 AS x")
     assert rows == [{"x": 1}]
-    results = await database.execute_batch(
-        env.DB, [env.DB.prepare("SELECT 1 AS x")]
-    )
+    results = await d1.execute_batch(env.DB, [env.DB.prepare("SELECT 1 AS x")])
     assert results[0].results == [{"x": 1}]
 
 
@@ -248,10 +253,10 @@ async def test_email_requires_configuration_in_production() -> None:
     """Production refuses to pretend an email was sent."""
     from types import SimpleNamespace
 
-    from auth_thavarshan_com import auth as auth_module
+    from auth_thavarshan_com.contracts.errors import EmailDeliveryError
     from conftest import REAL_SEND_VERIFICATION_EMAIL
 
-    with pytest.raises(auth_module.EmailDeliveryError):
+    with pytest.raises(EmailDeliveryError):
         await REAL_SEND_VERIFICATION_EMAIL(
             SimpleNamespace(ENVIRONMENT="production"),
             to_email="ada@example.com",
@@ -265,7 +270,7 @@ async def test_email_configured_posts_to_provider(
     """Configured delivery builds a Resend payload and posts it."""
     from types import SimpleNamespace
 
-    from auth_thavarshan_com import auth as auth_module
+    from auth_thavarshan_com.services import email_delivery as email_module
     from conftest import REAL_SEND_VERIFICATION_EMAIL
 
     calls: list[tuple[str, dict[str, Any]]] = []
@@ -273,7 +278,7 @@ async def test_email_configured_posts_to_provider(
     async def fake_post(api_key: str, payload: dict[str, Any]) -> None:
         calls.append((api_key, payload))
 
-    monkeypatch.setattr(auth_module, "_post_resend", fake_post)
+    monkeypatch.setattr(email_module, "_post_resend", fake_post)
     sent = await REAL_SEND_VERIFICATION_EMAIL(
         SimpleNamespace(
             ENVIRONMENT="production",
@@ -293,15 +298,15 @@ async def test_post_resend_falls_back_to_stdlib(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """On CPython the Workers fetch import falls back to urllib."""
-    from auth_thavarshan_com import auth as auth_module
+    from auth_thavarshan_com.services import email_delivery as email_module
 
     calls: list[str] = []
 
     def fake_stdlib(api_key: str, payload: dict[str, Any]) -> None:
         calls.append(api_key)
 
-    monkeypatch.setattr(auth_module, "_post_resend_stdlib", fake_stdlib)
-    await auth_module._post_resend("re_test", {"to": []})
+    monkeypatch.setattr(email_module, "_post_resend_stdlib", fake_stdlib)
+    await email_module._post_resend("re_test", {"to": []})
     assert calls == ["re_test"]
 
 
@@ -309,7 +314,7 @@ def test_resend_stdlib_handles_success_and_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The urllib fallback handles both success and provider failures."""
-    from auth_thavarshan_com import auth as auth_module
+    from auth_thavarshan_com.services import email_delivery as email_module
 
     class FakeResponse:
         def __init__(self, status: int) -> None:
@@ -322,25 +327,25 @@ def test_resend_stdlib_handles_success_and_failure(
             return None
 
     monkeypatch.setattr(
-        auth_module,
+        email_module,
         "urlopen",
         lambda request, timeout: FakeResponse(200),
     )
-    auth_module._post_resend_stdlib("re_test", {"to": []})
+    email_module._post_resend_stdlib("re_test", {"to": []})
     monkeypatch.setattr(
-        auth_module,
+        email_module,
         "urlopen",
         lambda request, timeout: FakeResponse(500),
     )
-    with pytest.raises(auth_module.EmailDeliveryError):
-        auth_module._post_resend_stdlib("re_test", {"to": []})
+    with pytest.raises(email_module.EmailDeliveryError):
+        email_module._post_resend_stdlib("re_test", {"to": []})
 
     def explode(request: Any, timeout: int) -> Any:
         raise OSError("network down")
 
-    monkeypatch.setattr(auth_module, "urlopen", explode)
-    with pytest.raises(auth_module.EmailDeliveryError):
-        auth_module._post_resend_stdlib("re_test", {"to": []})
+    monkeypatch.setattr(email_module, "urlopen", explode)
+    with pytest.raises(email_module.EmailDeliveryError):
+        email_module._post_resend_stdlib("re_test", {"to": []})
 
 
 async def test_oversized_streamed_body_is_rejected(
@@ -367,38 +372,51 @@ async def test_post_resend_wraps_workers_fetch_errors(
     """Worker fetch failures become email delivery errors."""
     from types import SimpleNamespace
 
-    from auth_thavarshan_com import auth as auth_module
+    from auth_thavarshan_com.services import email_delivery as email_module
 
     async def failing_fetch(*args: Any, **kwargs: Any) -> Any:
         raise OSError("network down")
 
     monkeypatch.setattr(
-        auth_module.importlib,
+        email_module.importlib,
         "import_module",
         lambda name: SimpleNamespace(fetch=failing_fetch),
     )
-    with pytest.raises(auth_module.EmailDeliveryError):
-        await auth_module._post_resend("re_test", {"to": []})
+    with pytest.raises(email_module.EmailDeliveryError):
+        await email_module._post_resend("re_test", {"to": []})
 
 
 async def test_registration_rolls_back_when_token_insert_fails(
     env: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A failed verification-token insert removes the new user."""
-    from auth_thavarshan_com import auth as auth_module
+    from auth_thavarshan_com.repositories import (
+        d1_verification_repository as verification_repo,
+    )
+    from auth_thavarshan_com.repositories.d1_user_repository import (
+        D1UserRepository,
+    )
+    from auth_thavarshan_com.repositories.d1_verification_repository import (
+        D1VerificationRepository,
+    )
+    from auth_thavarshan_com.services import registration
+    from auth_thavarshan_com.services.resend_email_sender import (
+        ResendEmailSender,
+    )
 
-    real_execute = auth_module.execute
+    real_execute = verification_repo.execute
 
     async def failing_execute(db: Any, query: str, params: Any = ()) -> Any:
         if "email_verification_tokens" in query:
             raise RuntimeError("token insert failed")
         return await real_execute(db, query, params)
 
-    monkeypatch.setattr(auth_module, "execute", failing_execute)
+    monkeypatch.setattr(verification_repo, "execute", failing_execute)
     with pytest.raises(RuntimeError):
-        await auth_module.register_user(
-            env.DB,
-            env,
+        await registration.register_user(
+            D1UserRepository(env.DB),
+            D1VerificationRepository(env.DB),
+            ResendEmailSender(env),
             first_name="Ada",
             last_name="Lovelace",
             email="ada@example.com",
@@ -449,7 +467,14 @@ async def test_refresh_detects_atomic_race(
     env: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A zero-row rotation is treated as refresh-token reuse."""
-    from auth_thavarshan_com import auth as auth_module
+    from auth_thavarshan_com.contracts.errors import RefreshTokenReuseError
+    from auth_thavarshan_com.repositories import (
+        d1_session_repository as session_repo,
+    )
+    from auth_thavarshan_com.repositories.d1_session_repository import (
+        D1SessionRepository,
+    )
+    from auth_thavarshan_com.services import sessions
     from conftest import LocalResult
 
     async def fake_fetch(
@@ -469,14 +494,16 @@ async def test_refresh_detects_atomic_race(
 
     revoked: list[str] = []
 
-    async def fake_revoke(db: Any, family_id: str, now: str) -> None:
+    async def fake_revoke(self: Any, family_id: str, now: str) -> None:
         revoked.append(family_id)
 
-    monkeypatch.setattr(auth_module, "fetch_one", fake_fetch)
-    monkeypatch.setattr(auth_module, "execute_batch", fake_batch)
-    monkeypatch.setattr(auth_module, "_revoke_family", fake_revoke)
-    with pytest.raises(auth_module.RefreshTokenReuseError):
-        await auth_module.rotate_refresh_token(env.DB, "x" * 32)
+    monkeypatch.setattr(session_repo, "fetch_one", fake_fetch)
+    monkeypatch.setattr(session_repo, "execute_batch", fake_batch)
+    monkeypatch.setattr(D1SessionRepository, "revoke_family", fake_revoke)
+    with pytest.raises(RefreshTokenReuseError):
+        await sessions.rotate_refresh_token(
+            D1SessionRepository(env.DB), "x" * 32
+        )
     assert revoked == ["family"]
 
 
@@ -484,7 +511,16 @@ async def test_verify_email_detects_atomic_race(
     env: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A zero-row verification update is treated as an invalid token."""
-    from auth_thavarshan_com import auth as auth_module
+    from auth_thavarshan_com.contracts.errors import (
+        InvalidVerificationTokenError,
+    )
+    from auth_thavarshan_com.repositories import (
+        d1_verification_repository as verification_repo,
+    )
+    from auth_thavarshan_com.repositories.d1_verification_repository import (
+        D1VerificationRepository,
+    )
+    from auth_thavarshan_com.services import verification
     from conftest import LocalResult
 
     async def fake_fetch(
@@ -500,7 +536,9 @@ async def test_verify_email_detects_atomic_race(
     async def fake_batch(db: Any, statements: Any) -> list[LocalResult]:
         return [LocalResult(results=[], meta={"changes": 0})]
 
-    monkeypatch.setattr(auth_module, "fetch_one", fake_fetch)
-    monkeypatch.setattr(auth_module, "execute_batch", fake_batch)
-    with pytest.raises(auth_module.InvalidVerificationTokenError):
-        await auth_module.verify_email(env.DB, "x" * 32)
+    monkeypatch.setattr(verification_repo, "fetch_one", fake_fetch)
+    monkeypatch.setattr(verification_repo, "execute_batch", fake_batch)
+    with pytest.raises(InvalidVerificationTokenError):
+        await verification.verify_email(
+            D1VerificationRepository(env.DB), "x" * 32
+        )

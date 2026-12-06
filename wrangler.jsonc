@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "auth-thavarshan-com",
-  "main": "src/auth_thavarshan_com/worker.py",
+  "main": "src/auth_thavarshan_com/main.py",
   "compatibility_date": "2026-12-06",
   "compatibility_flags": [
     "python_workers"

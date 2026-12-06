@@ -26,8 +26,8 @@ Resend, and self-service profile management.
 - `uv` for dependency management
 - `pytest`, Ruff, and Pyright for quality checks
 
-There is no ORM, Redis, queue, Docker, or service/repository layer. Database
-access is through parameterized D1 prepared statements.
+There is no ORM, Redis, queue, or Docker. Services depend on repository and
+email protocols, and D1 access uses parameterized prepared statements.
 
 ## Requirements
 
@@ -55,23 +55,34 @@ access is through parameterized D1 prepared statements.
 │   └── seed_admin.py
 ├── src/
 │   └── auth_thavarshan_com/
+│       ├── api/
+│       │   ├── app.py
+│       │   ├── dependencies.py
+│       │   ├── errors.py
+│       │   ├── middleware.py
+│       │   └── routes/
+│       ├── contracts/
+│       │   ├── errors/
+│       │   ├── models/
+│       │   ├── protocols/
+│       │   └── values/
+│       ├── core/
+│       ├── db/
+│       ├── repositories/
+│       ├── security/
+│       │   └── tokens/
+│       ├── services/
 │       ├── __init__.py
-│       ├── auth.py
-│       ├── database.py
-│       ├── main.py
-│       ├── passwords.py
-│       ├── tokens.py
-│       ├── users.py
-│       └── worker.py
+│       └── main.py
 ├── tests/
 ├── uv.lock
 └── wrangler.jsonc
 ```
 
-`src/auth_thavarshan_com/worker.py` is the Worker entrypoint. Wrangler bundles
-sibling Python files as flat top-level modules, so the entrypoint registers a
-package alias before importing the application. This keeps package imports
-working in both the Worker and CPython.
+`src/auth_thavarshan_com/main.py` is the Worker and ASGI entrypoint. Wrangler
+bundles sibling Python files as flat top-level modules, so the entrypoint
+registers a package alias before importing the application. This keeps package
+imports working in both the Worker and CPython.
 
 ## Local setup
 
@@ -555,7 +566,7 @@ starting point.
 ### `ModuleNotFoundError: No module named 'auth_thavarshan_com'`
 
 Run `uv run pywrangler sync` and confirm `wrangler.jsonc` points to
-`src/auth_thavarshan_com/worker.py`. The entrypoint registers the package alias
+`src/auth_thavarshan_com/main.py`. The entrypoint registers the package alias
 required by Wrangler's flat module bundling.
 
 ### Local D1 table missing

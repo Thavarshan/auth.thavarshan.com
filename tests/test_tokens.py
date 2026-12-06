@@ -14,7 +14,8 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from auth_thavarshan_com import tokens
+from auth_thavarshan_com.contracts.errors import TokenError
+from auth_thavarshan_com.security import tokens
 
 
 def _payload(env: Any, **overrides: Any) -> dict[str, Any]:
@@ -72,7 +73,7 @@ async def test_rejects_wrong_signature(env: Any) -> None:
     """Tokens signed by an unrelated key are rejected."""
     other = Ed25519PrivateKey.generate()
     token = _sign(env, _payload(env), private_key=other)
-    with pytest.raises(tokens.TokenError):
+    with pytest.raises(TokenError):
         tokens.verify_access_token(env, token)
 
 
@@ -80,7 +81,7 @@ async def test_rejects_expired_token(env: Any) -> None:
     """Expired tokens are rejected."""
     now = int(time.time())
     token = _sign(env, _payload(env, iat=now - 1000, exp=now - 10))
-    with pytest.raises(tokens.TokenError):
+    with pytest.raises(TokenError):
         tokens.verify_access_token(env, token)
 
 
@@ -88,28 +89,28 @@ async def test_rejects_future_issued_at(env: Any) -> None:
     """Tokens issued in the future are rejected."""
     now = int(time.time())
     token = _sign(env, _payload(env, iat=now + 600, exp=now + 1200))
-    with pytest.raises(tokens.TokenError):
+    with pytest.raises(TokenError):
         tokens.verify_access_token(env, token)
 
 
 async def test_rejects_wrong_issuer(env: Any) -> None:
     """Tokens with the wrong issuer are rejected."""
     token = _sign(env, _payload(env, iss="https://evil.example"))
-    with pytest.raises(tokens.TokenError):
+    with pytest.raises(TokenError):
         tokens.verify_access_token(env, token)
 
 
 async def test_rejects_wrong_audience(env: Any) -> None:
     """Tokens with the wrong audience are rejected."""
     token = _sign(env, _payload(env, aud="other-service"))
-    with pytest.raises(tokens.TokenError):
+    with pytest.raises(TokenError):
         tokens.verify_access_token(env, token)
 
 
 async def test_rejects_unknown_key_id(env: Any) -> None:
     """Tokens signed with an unknown kid are rejected."""
     token = _sign(env, _payload(env), kid="unknown-kid")
-    with pytest.raises(tokens.TokenError):
+    with pytest.raises(TokenError):
         tokens.verify_access_token(env, token)
 
 
@@ -119,7 +120,7 @@ async def test_rejects_missing_key_id(env: Any) -> None:
     token = jwt.encode(
         _payload(env), keys.signing.private_key, algorithm="EdDSA"
     )
-    with pytest.raises(tokens.TokenError):
+    with pytest.raises(TokenError):
         tokens.verify_access_token(env, token)
 
 
@@ -132,7 +133,7 @@ async def test_rejects_unsigned_algorithm(env: Any) -> None:
         algorithm="none",
         headers={"kid": keys.signing.kid},
     )
-    with pytest.raises(tokens.TokenError):
+    with pytest.raises(TokenError):
         tokens.verify_access_token(env, token)
 
 
@@ -228,9 +229,9 @@ def test_invalid_key_material_is_rejected() -> None:
     from cryptography.hazmat.primitives.asymmetric import rsa
 
     with pytest.raises(ValueError):
-        tokens._load_private_key("AAAA")
+        tokens.load_private_key("AAAA")
     with pytest.raises(ValueError):
-        tokens._load_public_key("AAAA")
+        tokens.load_public_key("AAAA")
     rsa_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     rsa_private = rsa_key.private_bytes(
         serialization.Encoding.PEM,
@@ -238,7 +239,7 @@ def test_invalid_key_material_is_rejected() -> None:
         serialization.NoEncryption(),
     ).decode()
     with pytest.raises(ValueError):
-        tokens._load_private_key(rsa_private)
+        tokens.load_private_key(rsa_private)
     rsa_public = (
         rsa_key.public_key()
         .public_bytes(
@@ -248,23 +249,23 @@ def test_invalid_key_material_is_rejected() -> None:
         .decode()
     )
     with pytest.raises(ValueError):
-        tokens._load_public_key(rsa_public)
+        tokens.load_public_key(rsa_public)
 
 
 def test_missing_private_key_is_rejected() -> None:
     """A missing signing key is a configuration error."""
     with pytest.raises(RuntimeError):
-        tokens._build_key_set("", None, None)
+        tokens.build_key_set("", None, None)
 
 
 def test_invalid_additional_key_configuration(env: Any) -> None:
     """Malformed rotation key configuration is rejected."""
     with pytest.raises(ValueError):
-        tokens._build_key_set(env.JWT_PRIVATE_KEY, None, "[]")
+        tokens.build_key_set(env.JWT_PRIVATE_KEY, None, "[]")
     with pytest.raises(ValueError):
-        tokens._build_key_set(env.JWT_PRIVATE_KEY, None, json.dumps({"kid": 5}))
+        tokens.build_key_set(env.JWT_PRIVATE_KEY, None, json.dumps({"kid": 5}))
     with pytest.raises(ValueError):
-        tokens._build_key_set(
+        tokens.build_key_set(
             env.JWT_PRIVATE_KEY, None, json.dumps({"kid": "AAAA"})
         )
 
@@ -272,5 +273,5 @@ def test_invalid_additional_key_configuration(env: Any) -> None:
 async def test_rejects_empty_subject(env: Any) -> None:
     """Tokens with an empty subject are rejected."""
     token = _sign(env, _payload(env, sub=""))
-    with pytest.raises(tokens.TokenError):
+    with pytest.raises(TokenError):
         tokens.verify_access_token(env, token)

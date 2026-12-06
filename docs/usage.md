@@ -41,7 +41,8 @@ Python Worker. It provides:
 - Public JWKS for local token verification.
 - D1 persistence with direct prepared statements.
 
-The service does not use an ORM, Redis, a queue, Docker, or a service layer.
+The service does not use an ORM, Redis, a queue, or Docker. Persistence and
+email delivery sit behind repository and email protocols.
 
 ## Prerequisites
 
@@ -779,7 +780,7 @@ Run:
 uv run pywrangler sync
 ```
 
-Confirm `wrangler.jsonc` points to `src/auth_thavarshan_com/worker.py`. The
+Confirm `wrangler.jsonc` points to `src/auth_thavarshan_com/main.py`. The
 entrypoint registers a package alias because Wrangler bundles sibling Python
 files as flat top-level modules.
 

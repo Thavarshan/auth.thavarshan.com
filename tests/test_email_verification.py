@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx
 
-from auth_thavarshan_com.tokens import hash_token
+from auth_thavarshan_com.security.tokens import hash_token
 
 
 async def test_verify_email_succeeds_and_allows_login(

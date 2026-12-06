@@ -1,0 +1,90 @@
+"""Refresh-session lifecycle."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from auth_thavarshan_com.contracts.errors.invalid_refresh_token_error import (
+    InvalidRefreshTokenError,
+)
+from auth_thavarshan_com.contracts.errors.refresh_token_reuse_error import (
+    RefreshTokenReuseError,
+)
+from auth_thavarshan_com.core.time import add_seconds, to_iso, utc_now
+from auth_thavarshan_com.security.tokens.constants import REFRESH_TOKEN_SECONDS
+from auth_thavarshan_com.security.tokens.opaque import (
+    generate_refresh_token,
+    hash_token,
+)
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from auth_thavarshan_com.contracts.protocols.session_repository import (
+        SessionRepository,
+    )
+
+
+async def start_session(
+    sessions: SessionRepository,
+    user_id: str,
+    *,
+    now_dt: datetime | None = None,
+) -> str:
+    """Open a new refresh session and return the opaque token."""
+    current = now_dt or utc_now()
+    token = generate_refresh_token()
+    await sessions.create(
+        user_id=user_id,
+        family_id=None,
+        token_hash=hash_token(token),
+        expires_at=to_iso(add_seconds(current, REFRESH_TOKEN_SECONDS)),
+        now=to_iso(current),
+    )
+    return token
+
+
+async def rotate_refresh_token(
+    sessions: SessionRepository, raw_token: str
+) -> tuple[str, str]:
+    """Rotate a refresh token atomically and return (user_id, new token)."""
+    session = await sessions.find_by_token_hash(hash_token(raw_token))
+    if session is None:
+        raise InvalidRefreshTokenError
+    now_dt = utc_now()
+    now = to_iso(now_dt)
+    family_id = str(session["family_id"])
+    if session["revoked_at"] is not None:
+        await sessions.revoke_family(family_id, now)
+        raise RefreshTokenReuseError
+    if str(session["expires_at"]) <= now:
+        raise InvalidRefreshTokenError
+    if not int(session["is_active"]):
+        await sessions.revoke_family(family_id, now)
+        raise InvalidRefreshTokenError
+    new_token = generate_refresh_token()
+    user_id = str(session["user_id"])
+    rotated = await sessions.rotate(
+        old_session_id=str(session["id"]),
+        user_id=user_id,
+        family_id=family_id,
+        token_hash=hash_token(new_token),
+        expires_at=to_iso(add_seconds(now_dt, REFRESH_TOKEN_SECONDS)),
+        now=now,
+    )
+    if not rotated:
+        await sessions.revoke_family(family_id, now)
+        raise RefreshTokenReuseError
+    return user_id, new_token
+
+
+async def revoke_session(sessions: SessionRepository, raw_token: str) -> None:
+    """Revoke the session identified by a refresh token, if it exists."""
+    await sessions.revoke(hash_token(raw_token), to_iso(utc_now()))
+
+
+async def revoke_all_sessions(
+    sessions: SessionRepository, user_id: str
+) -> None:
+    """Revoke every active session belonging to a user."""
+    await sessions.revoke_all(user_id, to_iso(utc_now()))

@@ -14,12 +14,12 @@ from pathlib import Path
 
 from pydantic import EmailStr, TypeAdapter
 
-from auth_thavarshan_com.database import now_iso
-from auth_thavarshan_com.passwords import (
+from auth_thavarshan_com.core.passwords import (
     hash_password,
     validate_password_strength,
 )
-from auth_thavarshan_com.users import (
+from auth_thavarshan_com.core.time import now_iso
+from auth_thavarshan_com.core.validation import (
     normalize_email,
     normalize_name,
     normalize_phone,

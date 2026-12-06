@@ -14,10 +14,10 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from auth_thavarshan_com import auth
 from auth_thavarshan_com.main import app
+from auth_thavarshan_com.services import email_delivery
 
-REAL_SEND_VERIFICATION_EMAIL = auth.send_verification_email
+REAL_SEND_VERIFICATION_EMAIL = email_delivery.send_verification_email
 
 DEFAULT_PASSWORD = "Str0ng-Passw0rd!2026"
 MIGRATIONS = sorted(
@@ -195,7 +195,7 @@ def capture_email(
         outbox.append((to_email, token))
         return True
 
-    monkeypatch.setattr(auth, "send_verification_email", fake_send)
+    monkeypatch.setattr(email_delivery, "send_verification_email", fake_send)
 
 
 @pytest.fixture

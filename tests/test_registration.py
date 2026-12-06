@@ -161,12 +161,13 @@ async def test_register_rolls_back_when_email_fails(
     monkeypatch: Any,
 ) -> None:
     """A failed verification email removes the just-created account."""
-    from auth_thavarshan_com import auth
+    from auth_thavarshan_com.contracts.errors import EmailDeliveryError
+    from auth_thavarshan_com.services import email_delivery
 
     async def fail_send(env: Any, *, to_email: str, token: str) -> bool:
-        raise auth.EmailDeliveryError("provider unavailable")
+        raise EmailDeliveryError("provider unavailable")
 
-    monkeypatch.setattr(auth, "send_verification_email", fail_send)
+    monkeypatch.setattr(email_delivery, "send_verification_email", fail_send)
     response = await client.post("/v1/auth/register", json=user_payload)
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "email_delivery_failed"
@@ -182,20 +183,31 @@ async def test_register_maps_unique_constraint_race(
     """A database uniqueness race is still reported as a duplicate email."""
     import pytest
 
-    from auth_thavarshan_com import auth
+    from auth_thavarshan_com.contracts.errors import DuplicateEmailError
+    from auth_thavarshan_com.repositories.d1_user_repository import (
+        D1UserRepository,
+    )
+    from auth_thavarshan_com.repositories.d1_verification_repository import (
+        D1VerificationRepository,
+    )
+    from auth_thavarshan_com.services import registration
+    from auth_thavarshan_com.services.resend_email_sender import (
+        ResendEmailSender,
+    )
 
-    async def no_user(db: Any, email: str) -> None:
+    async def no_user(self: Any, email: str) -> None:
         return None
 
-    async def conflict(*args: Any, **kwargs: Any) -> str:
+    async def conflict(self: Any, **kwargs: Any) -> str:
         raise Exception("UNIQUE constraint failed: users.email")
 
-    monkeypatch.setattr(auth, "find_user_by_email", no_user)
-    monkeypatch.setattr(auth, "create_user", conflict)
-    with pytest.raises(auth.DuplicateEmailError):
-        await auth.register_user(
-            env.DB,
-            env,
+    monkeypatch.setattr(D1UserRepository, "find_by_email", no_user)
+    monkeypatch.setattr(D1UserRepository, "create", conflict)
+    with pytest.raises(DuplicateEmailError):
+        await registration.register_user(
+            D1UserRepository(env.DB),
+            D1VerificationRepository(env.DB),
+            ResendEmailSender(env),
             first_name=user_payload["first_name"],
             last_name=user_payload["last_name"],
             email=user_payload["email"],
@@ -211,16 +223,26 @@ async def test_register_detects_missing_user_after_insert(
     """An inconsistent read after insert is treated as an internal error."""
     import pytest
 
-    from auth_thavarshan_com import auth
+    from auth_thavarshan_com.repositories.d1_user_repository import (
+        D1UserRepository,
+    )
+    from auth_thavarshan_com.repositories.d1_verification_repository import (
+        D1VerificationRepository,
+    )
+    from auth_thavarshan_com.services import registration
+    from auth_thavarshan_com.services.resend_email_sender import (
+        ResendEmailSender,
+    )
 
-    async def missing(db: Any, user_id: str) -> None:
+    async def missing(self: Any, user_id: str) -> None:
         return None
 
-    monkeypatch.setattr(auth, "get_public_user", missing)
+    monkeypatch.setattr(D1UserRepository, "get_public", missing)
     with pytest.raises(RuntimeError):
-        await auth.register_user(
-            env.DB,
-            env,
+        await registration.register_user(
+            D1UserRepository(env.DB),
+            D1VerificationRepository(env.DB),
+            ResendEmailSender(env),
             first_name=user_payload["first_name"],
             last_name=user_payload["last_name"],
             email=user_payload["email"],

@@ -1,0 +1,69 @@
+"""Access-token signing and verification."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+import jwt
+
+from auth_thavarshan_com.contracts.errors.token_error import TokenError
+from auth_thavarshan_com.security.tokens.constants import (
+    ACCESS_TOKEN_SECONDS,
+    ACCESS_TOKEN_TTL,
+    ALGORITHM,
+)
+from auth_thavarshan_com.security.tokens.keys import audience, issuer, key_set
+
+
+def sign_access_token(env: Any, user_id: str) -> tuple[str, int]:
+    """Create a short-lived access token for a user."""
+    keys = key_set(env)
+    now = datetime.now(UTC)
+    expires = now + ACCESS_TOKEN_TTL
+    payload: dict[str, Any] = {
+        "sub": user_id,
+        "iss": issuer(env),
+        "aud": audience(env),
+        "iat": int(now.timestamp()),
+        "exp": int(expires.timestamp()),
+        "jti": str(uuid.uuid4()),
+    }
+    token = jwt.encode(
+        payload,
+        keys.signing.private_key,
+        algorithm=ALGORITHM,
+        headers={"kid": keys.signing.kid},
+    )
+    return token, ACCESS_TOKEN_SECONDS
+
+
+def verify_access_token(env: Any, token: str) -> dict[str, Any]:
+    """Verify an access token locally, without any database access."""
+    try:
+        header = jwt.get_unverified_header(token)
+        kid = header.get("kid")
+        if not isinstance(kid, str) or not kid:
+            raise TokenError("Token is missing a key identifier")
+        keys = key_set(env)
+        public_key = keys.public_keys.get(kid)
+        if public_key is None:
+            raise TokenError("Token was signed with an unknown key")
+        payload = jwt.decode(
+            token,
+            public_key,
+            algorithms=[ALGORITHM],
+            issuer=issuer(env),
+            audience=audience(env),
+            options={
+                "require": ["sub", "iss", "aud", "iat", "exp", "jti"],
+                "verify_signature": True,
+            },
+        )
+    except (jwt.PyJWTError, ValueError, TypeError) as exc:
+        raise TokenError("Access token is invalid") from exc
+    subject = payload.get("sub")
+    if not isinstance(subject, str) or not subject:
+        raise TokenError("Access token subject is invalid")
+    return payload

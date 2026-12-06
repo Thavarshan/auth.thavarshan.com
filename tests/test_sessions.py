@@ -150,7 +150,7 @@ async def test_refresh_token_is_stored_hashed(
     env: Any,
 ) -> None:
     """Only a SHA-256 hash of the refresh token is stored."""
-    from auth_thavarshan_com.tokens import hash_token
+    from auth_thavarshan_com.security.tokens import hash_token
 
     await verified_user()
     issued = await _tokens(login_user, user_payload)
