@@ -1,0 +1,19 @@
+# Copy this file to .dev.vars and fill in local values.
+# Never commit .dev.vars or real secrets.
+
+ENVIRONMENT=development
+AUTH_ISSUER=https://auth.thavarshan.com
+AUTH_AUDIENCE=auth.thavarshan.com
+CORS_ALLOW_ORIGINS=http://localhost:3000
+
+# Base64-encoded 32-byte Ed25519 seed, or a PEM PKCS#8 private key.
+JWT_PRIVATE_KEY=
+# Optional stable key identifier for the active signing key.
+JWT_ACTIVE_KID=
+# Optional JSON object of kid -> base64 raw public key or PEM public key.
+JWT_ADDITIONAL_PUBLIC_KEYS={}
+
+# Leave empty in local development to log verification links instead.
+RESEND_API_KEY=
+EMAIL_FROM=auth@example.com
+EMAIL_VERIFICATION_URL=http://localhost:3000/verify-email

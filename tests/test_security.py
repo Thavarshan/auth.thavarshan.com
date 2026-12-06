@@ -1,0 +1,503 @@
+"""Security-focused tests."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx
+import jwt
+import pytest
+
+from auth_thavarshan_com import main, passwords, tokens
+from conftest import EnvMiddleware
+
+
+def test_password_hashes_are_argon2id_and_salted() -> None:
+    """Passwords use Argon2id with a fresh salt for each hash."""
+    first = passwords.hash_password("Str0ng-Passw0rd!2026")
+    second = passwords.hash_password("Str0ng-Passw0rd!2026")
+    assert first.startswith("$argon2id$")
+    assert first != second
+    assert passwords.verify_password("Str0ng-Passw0rd!2026", first)
+    assert not passwords.verify_password("wrong-password", first)
+
+
+def test_dummy_hash_never_matches() -> None:
+    """The timing-equalizing dummy hash cannot be used to log in."""
+    assert not passwords.verify_password(
+        "Str0ng-Passw0rd!2026", passwords.DUMMY_PASSWORD_HASH
+    )
+
+
+async def test_access_token_contains_no_personal_data(env: Any) -> None:
+    """JWT claims contain identifiers and timestamps only."""
+    token, _ = tokens.sign_access_token(env, "user-123")
+    payload = jwt.decode(token, options={"verify_signature": False})
+    for forbidden in ("email", "phone", "date_of_birth", "password"):
+        assert forbidden not in payload
+    assert payload["sub"] == "user-123"
+
+
+async def test_security_headers_are_present(
+    client: httpx.AsyncClient,
+) -> None:
+    """Every response carries baseline security headers."""
+    response = await client.get("/health")
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert response.headers["cache-control"] == "no-store"
+    assert "strict-transport-security" in response.headers
+
+
+async def test_cors_allows_configured_origin(
+    client: httpx.AsyncClient,
+) -> None:
+    """Preflight requests from configured origins are allowed."""
+    response = await client.options(
+        "/v1/auth/login",
+        headers={
+            "Origin": "https://app.example.com",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert response.status_code == 204
+    assert (
+        response.headers["access-control-allow-origin"]
+        == "https://app.example.com"
+    )
+    assert "Authorization" in response.headers["access-control-allow-headers"]
+
+
+async def test_cors_rejects_unconfigured_origin(
+    client: httpx.AsyncClient,
+) -> None:
+    """Origins not explicitly configured receive no CORS permission."""
+    response = await client.options(
+        "/v1/auth/login",
+        headers={
+            "Origin": "https://evil.example",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert response.status_code == 204
+    assert "access-control-allow-origin" not in response.headers
+
+
+async def test_oversized_body_is_rejected(
+    client: httpx.AsyncClient,
+) -> None:
+    """Requests above the configured body limit are refused."""
+    response = await client.post(
+        "/v1/auth/register",
+        content=b"x" * 20_000,
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "payload_too_large"
+
+
+async def test_unhandled_errors_do_not_leak_internals(
+    env: Any,
+    verified_user: Any,
+    login_user: Any,
+    user_payload: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unexpected failures return a generic message."""
+    transport = httpx.ASGITransport(
+        app=EnvMiddleware(main.app, env),  # type: ignore[arg-type]
+        raise_app_exceptions=False,
+    )
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as client:
+        await verified_user()
+        login = await login_user(
+            user_payload["email"], user_payload["password"]
+        )
+        access_token = login.json()["access_token"]
+
+        def broken_db(request: Any) -> Any:
+            raise RuntimeError("secret database detail")
+
+        monkeypatch.setattr(main, "get_db", broken_db)
+        response = await client.get(
+            "/v1/auth/me",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_error"
+    assert "secret database detail" not in response.text
+
+
+async def test_inactive_user_cannot_read_profile(
+    client: httpx.AsyncClient,
+    user_payload: dict[str, Any],
+    verified_user: Any,
+    login_user: Any,
+    env: Any,
+) -> None:
+    """Deactivation blocks profile access even with a valid token."""
+    await verified_user()
+    login = await login_user(user_payload["email"], user_payload["password"])
+    access_token = login.json()["access_token"]
+    env.DB.connection.execute("UPDATE users SET is_active = 0")
+    response = await client.get(
+        "/v1/auth/me",
+        headers={"Authorization": f"Bearer {access_token}"},
+    )
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "account_inactive"
+
+
+def test_user_validation_helpers() -> None:
+    """User normalization rejects malformed values."""
+    from datetime import date, timedelta
+
+    from auth_thavarshan_com import users
+
+    assert users.normalize_phone("+1 (415) 555-2671") == "+14155552671"
+    assert users.validate_date_of_birth(None) is None
+    assert users.is_unique_violation(Exception("UNIQUE constraint failed"))
+    assert not users.is_unique_violation(Exception("other error"))
+    with pytest.raises(ValueError):
+        users.normalize_name("")
+    with pytest.raises(ValueError):
+        users.normalize_name("x" * 101)
+    with pytest.raises(ValueError):
+        users.normalize_name("a\x00b")
+    with pytest.raises(ValueError):
+        users.normalize_phone("not-a-phone")
+    with pytest.raises(ValueError):
+        users.normalize_phone("+123")
+    with pytest.raises(ValueError):
+        users.normalize_phone("0123456789")
+    with pytest.raises(ValueError):
+        users.validate_date_of_birth(date.today() + timedelta(days=1))
+    with pytest.raises(ValueError):
+        users.validate_date_of_birth(date(1899, 1, 1))
+
+
+def test_password_length_upper_bound() -> None:
+    """Overlong passwords are rejected."""
+    with pytest.raises(ValueError):
+        passwords.validate_password_strength("Aa1!" + "x" * 125)
+
+
+def test_database_environment_helpers() -> None:
+    """Environment and D1 helpers handle bindings and fallbacks."""
+    from types import SimpleNamespace
+
+    from auth_thavarshan_com import database
+
+    assert database.env_value({"A": " x "}, "A") == "x"
+    assert database.env_value(SimpleNamespace(A=1), "A") == "1"
+    assert database.env_value({}, "A", "default") == "default"
+    assert database.env_value({"A": ""}, "A", "default") == "default"
+    with pytest.raises(RuntimeError):
+        database.get_env(SimpleNamespace(scope={}))  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError):
+        database.get_db(
+            SimpleNamespace(scope={"env": {}})  # type: ignore[arg-type]
+        )
+
+    class Proxy:
+        def to_py(self) -> dict[str, int]:
+            return {"a": 1}
+
+    assert database.to_python(Proxy()) == {"a": 1}
+    assert database.to_python(None) is None
+    assert database.to_python(3) == 3
+    assert database.result_changes(SimpleNamespace(meta={"changes": 2})) == 2
+    assert database.result_changes(SimpleNamespace(meta=None)) == 0
+    assert database.result_changes(SimpleNamespace()) == 0
+
+
+async def test_fetch_all_and_batch_helpers(env: Any) -> None:
+    """The D1 helper wrappers return Python data structures."""
+    from auth_thavarshan_com import database
+
+    rows = await database.fetch_all(env.DB, "SELECT 1 AS x")
+    assert rows == [{"x": 1}]
+    results = await database.execute_batch(
+        env.DB, [env.DB.prepare("SELECT 1 AS x")]
+    )
+    assert results[0].results == [{"x": 1}]
+
+
+async def test_email_dev_mode_is_honest() -> None:
+    """Development mode returns False instead of claiming delivery."""
+    from types import SimpleNamespace
+
+    from conftest import REAL_SEND_VERIFICATION_EMAIL
+
+    sent = await REAL_SEND_VERIFICATION_EMAIL(
+        SimpleNamespace(ENVIRONMENT="development"),
+        to_email="ada@example.com",
+        token="token-value",
+    )
+    assert sent is False
+
+
+async def test_email_requires_configuration_in_production() -> None:
+    """Production refuses to pretend an email was sent."""
+    from types import SimpleNamespace
+
+    from auth_thavarshan_com import auth as auth_module
+    from conftest import REAL_SEND_VERIFICATION_EMAIL
+
+    with pytest.raises(auth_module.EmailDeliveryError):
+        await REAL_SEND_VERIFICATION_EMAIL(
+            SimpleNamespace(ENVIRONMENT="production"),
+            to_email="ada@example.com",
+            token="token-value",
+        )
+
+
+async def test_email_configured_posts_to_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Configured delivery builds a Resend payload and posts it."""
+    from types import SimpleNamespace
+
+    from auth_thavarshan_com import auth as auth_module
+    from conftest import REAL_SEND_VERIFICATION_EMAIL
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def fake_post(api_key: str, payload: dict[str, Any]) -> None:
+        calls.append((api_key, payload))
+
+    monkeypatch.setattr(auth_module, "_post_resend", fake_post)
+    sent = await REAL_SEND_VERIFICATION_EMAIL(
+        SimpleNamespace(
+            ENVIRONMENT="production",
+            RESEND_API_KEY="re_test",
+            EMAIL_FROM="auth@example.com",
+        ),
+        to_email="ada@example.com",
+        token="token-value",
+    )
+    assert sent is True
+    assert calls[0][0] == "re_test"
+    assert calls[0][1]["to"] == ["ada@example.com"]
+    assert "token=token-value" in calls[0][1]["text"]
+
+
+async def test_post_resend_falls_back_to_stdlib(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On CPython the Workers fetch import falls back to urllib."""
+    from auth_thavarshan_com import auth as auth_module
+
+    calls: list[str] = []
+
+    def fake_stdlib(api_key: str, payload: dict[str, Any]) -> None:
+        calls.append(api_key)
+
+    monkeypatch.setattr(auth_module, "_post_resend_stdlib", fake_stdlib)
+    await auth_module._post_resend("re_test", {"to": []})
+    assert calls == ["re_test"]
+
+
+def test_resend_stdlib_handles_success_and_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The urllib fallback handles both success and provider failures."""
+    from auth_thavarshan_com import auth as auth_module
+
+    class FakeResponse:
+        def __init__(self, status: int) -> None:
+            self.status = status
+
+        def __enter__(self) -> FakeResponse:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+    monkeypatch.setattr(
+        auth_module,
+        "urlopen",
+        lambda request, timeout: FakeResponse(200),
+    )
+    auth_module._post_resend_stdlib("re_test", {"to": []})
+    monkeypatch.setattr(
+        auth_module,
+        "urlopen",
+        lambda request, timeout: FakeResponse(500),
+    )
+    with pytest.raises(auth_module.EmailDeliveryError):
+        auth_module._post_resend_stdlib("re_test", {"to": []})
+
+    def explode(request: Any, timeout: int) -> Any:
+        raise OSError("network down")
+
+    monkeypatch.setattr(auth_module, "urlopen", explode)
+    with pytest.raises(auth_module.EmailDeliveryError):
+        auth_module._post_resend_stdlib("re_test", {"to": []})
+
+
+async def test_oversized_streamed_body_is_rejected(
+    client: httpx.AsyncClient,
+) -> None:
+    """Bodies without a reliable Content-Length are still bounded."""
+
+    async def chunks() -> AsyncIterator[bytes]:
+        yield b"x" * 10_000
+        yield b"x" * 10_000
+
+    response = await client.post(
+        "/v1/auth/register",
+        content=chunks(),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "payload_too_large"
+
+
+async def test_post_resend_wraps_workers_fetch_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Worker fetch failures become email delivery errors."""
+    from types import SimpleNamespace
+
+    from auth_thavarshan_com import auth as auth_module
+
+    async def failing_fetch(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("network down")
+
+    monkeypatch.setattr(
+        auth_module.importlib,
+        "import_module",
+        lambda name: SimpleNamespace(fetch=failing_fetch),
+    )
+    with pytest.raises(auth_module.EmailDeliveryError):
+        await auth_module._post_resend("re_test", {"to": []})
+
+
+async def test_registration_rolls_back_when_token_insert_fails(
+    env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed verification-token insert removes the new user."""
+    from auth_thavarshan_com import auth as auth_module
+
+    real_execute = auth_module.execute
+
+    async def failing_execute(db: Any, query: str, params: Any = ()) -> Any:
+        if "email_verification_tokens" in query:
+            raise RuntimeError("token insert failed")
+        return await real_execute(db, query, params)
+
+    monkeypatch.setattr(auth_module, "execute", failing_execute)
+    with pytest.raises(RuntimeError):
+        await auth_module.register_user(
+            env.DB,
+            env,
+            first_name="Ada",
+            last_name="Lovelace",
+            email="ada@example.com",
+            phone="+14155552671",
+            password="Str0ng-Passw0rd!2026",
+            date_of_birth=None,
+        )
+    row = env.DB.connection.execute(
+        "SELECT COUNT(*) AS count FROM users"
+    ).fetchone()
+    assert row["count"] == 0
+
+
+async def test_cors_header_is_added_to_normal_responses(
+    client: httpx.AsyncClient,
+) -> None:
+    """Simple cross-origin requests receive the CORS origin header."""
+    response = await client.get(
+        "/health", headers={"Origin": "https://app.example.com"}
+    )
+    assert (
+        response.headers["access-control-allow-origin"]
+        == "https://app.example.com"
+    )
+
+
+async def test_me_rejects_deleted_user(
+    client: httpx.AsyncClient,
+    user_payload: dict[str, Any],
+    verified_user: Any,
+    login_user: Any,
+    env: Any,
+) -> None:
+    """A valid token for a deleted user is rejected by /me."""
+    await verified_user()
+    login = await login_user(user_payload["email"], user_payload["password"])
+    access_token = login.json()["access_token"]
+    env.DB.connection.execute("DELETE FROM users")
+    response = await client.get(
+        "/v1/auth/me",
+        headers={"Authorization": f"Bearer {access_token}"},
+    )
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "invalid_token"
+
+
+async def test_refresh_detects_atomic_race(
+    env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A zero-row rotation is treated as refresh-token reuse."""
+    from auth_thavarshan_com import auth as auth_module
+    from conftest import LocalResult
+
+    async def fake_fetch(
+        db: Any, query: str, params: Any = ()
+    ) -> dict[str, Any]:
+        return {
+            "id": "old",
+            "user_id": "user",
+            "family_id": "family",
+            "expires_at": "2999-01-01T00:00:00Z",
+            "revoked_at": None,
+            "is_active": 1,
+        }
+
+    async def fake_batch(db: Any, statements: Any) -> list[LocalResult]:
+        return [LocalResult(results=[], meta={"changes": 0})]
+
+    revoked: list[str] = []
+
+    async def fake_revoke(db: Any, family_id: str, now: str) -> None:
+        revoked.append(family_id)
+
+    monkeypatch.setattr(auth_module, "fetch_one", fake_fetch)
+    monkeypatch.setattr(auth_module, "execute_batch", fake_batch)
+    monkeypatch.setattr(auth_module, "_revoke_family", fake_revoke)
+    with pytest.raises(auth_module.RefreshTokenReuseError):
+        await auth_module.rotate_refresh_token(env.DB, "x" * 32)
+    assert revoked == ["family"]
+
+
+async def test_verify_email_detects_atomic_race(
+    env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A zero-row verification update is treated as an invalid token."""
+    from auth_thavarshan_com import auth as auth_module
+    from conftest import LocalResult
+
+    async def fake_fetch(
+        db: Any, query: str, params: Any = ()
+    ) -> dict[str, Any]:
+        return {
+            "id": "token",
+            "user_id": "user",
+            "expires_at": "2999-01-01T00:00:00Z",
+            "used_at": None,
+        }
+
+    async def fake_batch(db: Any, statements: Any) -> list[LocalResult]:
+        return [LocalResult(results=[], meta={"changes": 0})]
+
+    monkeypatch.setattr(auth_module, "fetch_one", fake_fetch)
+    monkeypatch.setattr(auth_module, "execute_batch", fake_batch)
+    with pytest.raises(auth_module.InvalidVerificationTokenError):
+        await auth_module.verify_email(env.DB, "x" * 32)

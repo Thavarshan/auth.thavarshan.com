@@ -1,0 +1,483 @@
+# auth.thavarshan.com
+
+Private authentication and identity service for `auth.thavarshan.com`.
+
+The service is a Python 3.13 FastAPI application deployed as a Cloudflare
+Python Worker. It uses Cloudflare D1 for persistence, Ed25519-signed JWTs,
+Argon2id password hashing, rotating refresh tokens, and email verification
+through Resend.
+
+## Stack
+
+- Python 3.13
+- FastAPI
+- Cloudflare Python Workers (`workers-py`, `pywrangler`)
+- Cloudflare D1
+- PyJWT with EdDSA / Ed25519
+- Argon2id (`argon2-cffi`)
+- Resend HTTP API for email
+- `uv` for dependency management
+- `pytest`, Ruff, and Pyright for quality checks
+
+There is no ORM, Redis, queue, Docker, or service/repository layer. Database
+access is through parameterized D1 prepared statements.
+
+## Requirements
+
+- Python 3.13+
+- [uv](https://docs.astral.sh/uv/)
+- Node.js and npm (required by `pywrangler`, which invokes Wrangler)
+- A Cloudflare account with a Workers and D1 subscription/plan
+- A Resend account and verified sender for production email
+
+## Project layout
+
+```text
+.
+├── .dev.vars.example
+├── .github/workflows/ci.yml
+├── Makefile
+├── migrations/
+│   └── 0001_initial.sql
+├── pyproject.toml
+├── src/
+│   └── auth_thavarshan_com/
+│       ├── __init__.py
+│       ├── auth.py
+│       ├── database.py
+│       ├── main.py
+│       ├── passwords.py
+│       ├── tokens.py
+│       ├── users.py
+│       └── worker.py
+├── tests/
+├── uv.lock
+└── wrangler.jsonc
+```
+
+`src/auth_thavarshan_com/worker.py` is the Worker entrypoint. Wrangler bundles
+sibling Python files as flat top-level modules, so the entrypoint registers a
+package alias before importing the application. This keeps package imports
+working in both the Worker and CPython.
+
+## Local setup
+
+1. Install dependencies:
+
+   ```bash
+   uv sync --all-groups
+   ```
+
+2. Create local environment variables:
+
+   ```bash
+   cp .dev.vars.example .dev.vars
+   ```
+
+3. Generate an Ed25519 private key and place the base64 value in
+   `JWT_PRIVATE_KEY`:
+
+   ```bash
+   uv run python - <<'PY'
+   import base64
+   from cryptography.hazmat.primitives import serialization
+   from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+   key = Ed25519PrivateKey.generate()
+   seed = key.private_bytes(
+       serialization.Encoding.Raw,
+       serialization.PrivateFormat.Raw,
+       serialization.NoEncryption(),
+   )
+   print(base64.b64encode(seed).decode())
+   PY
+   ```
+
+4. Vendor Worker dependencies and start local development:
+
+   ```bash
+   uv run pywrangler sync
+   uv run pywrangler d1 migrations apply auth-thavarshan-com --local
+   uv run pywrangler dev
+   ```
+
+5. Verify the local Worker:
+
+   ```bash
+   curl http://127.0.0.1:8787/health
+   ```
+
+   Expected response:
+
+   ```json
+   {"status":"ok"}
+   ```
+
+`pywrangler sync` creates generated `python_modules/`, `.venv-workers/`, and
+`pylock.toml` artifacts. They are ignored by Git.
+
+## Environment variables
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `ENVIRONMENT` | Yes | `development` or `production`. Development logs email verification URLs instead of sending email. |
+| `AUTH_ISSUER` | Yes | JWT issuer. Use `https://auth.thavarshan.com` in production. |
+| `AUTH_AUDIENCE` | Yes | JWT audience. Use `auth.thavarshan.com` in production. |
+| `CORS_ALLOW_ORIGINS` | No | Comma-separated allowed origins. Empty by default. |
+| `JWT_PRIVATE_KEY` | Yes | Base64 raw 32-byte Ed25519 seed or PEM PKCS#8 private key. |
+| `JWT_ACTIVE_KID` | No | Key ID used for new JWTs. Derived from the public key when omitted. |
+| `JWT_ADDITIONAL_PUBLIC_KEYS` | No | JSON object mapping key IDs to base64 raw Ed25519 public keys or PEM public keys, for key rotation. |
+| `RESEND_API_KEY` | Production | Resend API key. |
+| `EMAIL_FROM` | Production | Verified sender address. |
+| `EMAIL_VERIFICATION_URL` | No | Frontend verification URL. Defaults to `https://auth.thavarshan.com/verify-email`. |
+
+In development, `EMAIL_VERIFICATION_URL` is logged with the verification token
+and `email_verification_sent` is returned as `false`. Never use development
+mode in production. In production, missing Resend configuration fails closed
+with an email delivery error.
+
+### Key rotation
+
+1. Generate a new Ed25519 key pair.
+2. Add the old public key to `JWT_ADDITIONAL_PUBLIC_KEYS` under its old `kid`.
+3. Set `JWT_PRIVATE_KEY` to the new private key.
+4. Set `JWT_ACTIVE_KID` to the new key ID.
+5. Deploy.
+6. Wait for the maximum access-token lifetime (15 minutes) before removing the
+   old public key.
+
+`JWT_ADDITIONAL_PUBLIC_KEYS` format:
+
+```json
+{
+  "old-key-id": "base64-raw-ed25519-public-key",
+  "another-key-id": "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
+}
+```
+
+## D1 setup
+
+The database name is `auth-thavarshan-com` and the binding is `DB`.
+
+1. Create the database:
+
+   ```bash
+   uv run pywrangler d1 create auth-thavarshan-com
+   ```
+
+2. Replace the placeholder `database_id` in `wrangler.jsonc` with the real D1
+   database ID.
+
+3. Apply migrations locally:
+
+   ```bash
+   uv run pywrangler d1 migrations apply auth-thavarshan-com --local
+   ```
+
+4. Apply migrations remotely after configuring Cloudflare credentials:
+
+   ```bash
+   uv run pywrangler d1 migrations apply auth-thavarshan-com --remote
+   ```
+
+Do not apply remote migrations until the target database is confirmed.
+
+### Schema
+
+- `users`: UUID primary key, names, unique email, phone, Argon2id password
+  hash, optional date of birth, active flag, verification/login timestamps.
+- `sessions`: refresh-token session family, SHA-256 token hash, expiry,
+  revocation, replacement session, user foreign key.
+- `email_verification_tokens`: single-use SHA-256 token hash, expiry, used
+  timestamp, user foreign key.
+
+Foreign keys are enabled and cascading deletes are used for user-owned rows.
+
+## API
+
+All responses use JSON. Errors use:
+
+```json
+{
+  "error": {
+    "code": "error_code",
+    "message": "Human-readable message"
+  }
+}
+```
+
+Validation errors may include a `fields` object.
+
+| Method | Path | Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/health` | None | Health check. |
+| `POST` | `/v1/auth/register` | None | Create a user and send verification email. |
+| `POST` | `/v1/auth/verify-email` | None | Consume a verification token. |
+| `POST` | `/v1/auth/login` | None | Authenticate and issue tokens. |
+| `POST` | `/v1/auth/refresh` | Refresh token | Rotate a refresh token and issue tokens. |
+| `POST` | `/v1/auth/logout` | Refresh token | Revoke one session. |
+| `POST` | `/v1/auth/logout-all` | Bearer access token | Revoke all sessions for the user. |
+| `GET` | `/v1/auth/me` | Bearer access token | Return the current user profile. |
+| `GET` | `/.well-known/jwks.json` | None | Public JWKS for token verification. |
+
+### Registration
+
+```bash
+curl -X POST http://127.0.0.1:8787/v1/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "first_name": "Ada",
+    "last_name": "Lovelace",
+    "email": "ada@example.com",
+    "phone": "+14155552671",
+    "password": "Str0ng-Passw0rd!2026",
+    "date_of_birth": "1990-01-02"
+  }'
+```
+
+Email is normalized to lowercase. Phone numbers are normalized to `+digits`.
+Date of birth is optional, must not be in the future, and must be in 1900 or
+later. Passwords must be 12–128 characters and contain at least three of:
+lowercase, uppercase, digit, symbol. Common passwords are rejected.
+
+If email delivery fails in production, the created user is rolled back.
+Phone numbers are stored but not verified; SMS verification is out of scope
+for v1, so `phone_verified_at` remains `null`.
+
+### Login
+
+```bash
+curl -X POST http://127.0.0.1:8787/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"ada@example.com","password":"Str0ng-Passw0rd!2026"}'
+```
+
+Unverified accounts receive `403` with `email_not_verified`. Invalid
+credentials receive a generic `401` response. Inactive accounts receive `403`.
+
+### Authenticated request
+
+```bash
+curl http://127.0.0.1:8787/v1/auth/me \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+### Refresh
+
+```bash
+curl -X POST http://127.0.0.1:8787/v1/auth/refresh \
+  -H 'Content-Type: application/json' \
+  -d "{\"refresh_token\":\"$REFRESH_TOKEN\"}"
+```
+
+Refresh tokens are single-use. Rotation is atomic. Reuse or a concurrent
+refresh race revokes the entire session family. After a family is revoked, all
+refresh tokens in that family are rejected. Deactivated users cannot rotate
+refresh tokens.
+
+### Logout
+
+```bash
+curl -X POST http://127.0.0.1:8787/v1/auth/logout \
+  -H 'Content-Type: application/json' \
+  -d "{\"refresh_token\":\"$REFRESH_TOKEN\"}"
+```
+
+### Logout all sessions
+
+```bash
+curl -X POST http://127.0.0.1:8787/v1/auth/logout-all \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+## Tokens
+
+- Access token: JWT, EdDSA/Ed25519, 15 minutes.
+- Refresh token: opaque `secrets.token_urlsafe(48)`, 30 days, stored as SHA-256.
+- Email verification token: opaque `secrets.token_urlsafe(32)`, 24 hours,
+  stored as SHA-256.
+- JWT claims: `sub`, `iss`, `aud`, `iat`, `exp`, `jti`.
+- JWT header includes `kid`.
+- JWKS is public and cached for 5 minutes.
+- Access tokens contain no email, phone, name, or date of birth.
+- Access tokens cannot be revoked before expiry; logout revokes refresh
+  sessions. Keep the 15-minute access-token lifetime short.
+
+## Security notes
+
+- Password hashing uses Argon2id with `time_cost=2`, `memory_cost=19456`,
+  `parallelism=1`, `hash_len=32`, and `salt_len=16`.
+- Login performs a dummy Argon2 verification for unknown accounts to reduce
+  timing differences.
+- JWT verification restricts algorithms to EdDSA and validates issuer,
+  audience, expiry, and issued-at time.
+- Responses include HSTS, CSP, referrer policy, content-type sniffing
+  protection, and frame denial headers.
+- Request bodies are limited to 16 KiB.
+- FastAPI docs, Redoc, and OpenAPI are disabled.
+- CORS is deny-by-default unless `CORS_ALLOW_ORIGINS` is configured.
+- Secrets must be stored as Worker secrets, not in `wrangler.jsonc` or source.
+
+### Cloudflare free-plan CPU limitation
+
+Local Argon2id measurements are approximately 29 ms to hash and 19 ms to
+verify. Cloudflare Workers on the free plan have a 10 ms CPU limit per
+invocation, so production password hashing is likely to exceed that limit.
+This is a deployment blocker for production authentication on the free plan.
+
+Recommended options:
+
+1. Use the Workers Paid plan and measure actual Worker CPU usage.
+2. Move password hashing to a dedicated service if the paid plan is not
+   acceptable.
+
+Do not silently weaken Argon2id parameters to fit the free plan without a
+security review.
+
+### Rate limiting
+
+Application-level rate limiting is intentionally not implemented. Use
+Cloudflare WAF rate-limiting rules for at least:
+
+- `POST /v1/auth/register`
+- `POST /v1/auth/login`
+- `POST /v1/auth/refresh`
+- `POST /v1/auth/verify-email`
+
+Consider combining IP and account/email-based limits. Do not rely on the
+application for brute-force protection.
+
+### CORS
+
+Set exact origins:
+
+```text
+CORS_ALLOW_ORIGINS=https://app.thavarshan.com,https://admin.thavarshan.com
+```
+
+Do not use `*` for production browser clients.
+
+## Testing
+
+Run all checks:
+
+```bash
+make check
+```
+
+Or individually:
+
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run pyright
+uv run pytest
+```
+
+Current local results:
+
+- `86 passed`
+- Coverage `99.38%` with a required minimum of `90%`
+- Ruff checks pass
+- Ruff format check passes
+- Pyright reports `0 errors`
+
+Tests use real SQLite through a local D1 adapter rather than database mocks.
+Email delivery is monkeypatched by default; email boundary tests use the real
+implementation path.
+
+The Worker runtime is smoke-tested separately with `pywrangler dev`. A local
+smoke test has verified `GET /health` and the registration, verification,
+login, `/me`, JWKS, and refresh flows against the local D1 database.
+
+## CI
+
+`.github/workflows/ci.yml` runs on pushes and pull requests to `main`:
+
+- `uv sync --locked --all-groups`
+- Ruff lint
+- Ruff format check
+- Pyright
+- Pytest with coverage
+- A Worker smoke test that runs `pywrangler sync` and checks `GET /health`
+
+CI does not require Cloudflare credentials and does not deploy.
+
+## Deployment
+
+1. Create the D1 database and set the real `database_id` in `wrangler.jsonc`.
+2. Apply remote migrations.
+3. Set Worker secrets:
+
+   ```bash
+   uv run pywrangler secret put JWT_PRIVATE_KEY
+   uv run pywrangler secret put RESEND_API_KEY
+   uv run pywrangler secret put EMAIL_FROM
+   ```
+
+   Set `JWT_ACTIVE_KID` and `JWT_ADDITIONAL_PUBLIC_KEYS` through the dashboard
+   or `pywrangler secret put` when rotating keys.
+
+4. Confirm the custom domain route and Cloudflare zone.
+5. Deploy:
+
+   ```bash
+   uv run pywrangler deploy
+   ```
+
+6. Verify:
+
+   ```bash
+   curl https://auth.thavarshan.com/health
+   ```
+
+Do not deploy with the placeholder D1 ID, missing JWT key, or missing
+production email configuration.
+
+## Free-plan considerations
+
+Verify current Cloudflare limits before relying on the free plan. The main
+known risks are:
+
+- Argon2id CPU usage versus the Workers free-plan 10 ms CPU limit.
+- D1 daily read/write quotas under authentication traffic.
+- WAF rate-limiting availability and rule limits on the selected plan.
+- Custom domain and DNS requirements.
+
+The current `pywrangler deploy --dry-run` bundle is about 18,627 KiB
+uncompressed, below Cloudflare's current 64 MiB uncompressed Worker limit.
+Bundle size is not the blocking issue; CPU time is.
+
+For production authentication, the Workers Paid plan is the recommended
+starting point.
+
+## Troubleshooting
+
+### `ModuleNotFoundError: No module named 'auth_thavarshan_com'`
+
+Run `uv run pywrangler sync` and confirm `wrangler.jsonc` points to
+`src/auth_thavarshan_com/worker.py`. The entrypoint registers the package alias
+required by Wrangler's flat module bundling.
+
+### Local D1 table missing
+
+Apply migrations:
+
+```bash
+uv run pywrangler d1 migrations apply auth-thavarshan-com --local
+```
+
+### Email not sent in development
+
+This is expected. Development mode logs the verification URL and returns
+`email_verification_sent: false`. Configure `RESEND_API_KEY` and `EMAIL_FROM`
+for production delivery.
+
+### `JWT_PRIVATE_KEY` errors
+
+Use either a base64-encoded raw 32-byte Ed25519 seed or a PEM PKCS#8 private
+key. The key must be an Ed25519 key, not RSA or ECDSA.
+
+## License
+
+MIT. See `LICENSE`.
