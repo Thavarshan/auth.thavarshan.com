@@ -129,7 +129,7 @@ working in both the Worker and CPython.
 | `JWT_ADDITIONAL_PUBLIC_KEYS` | No | JSON object mapping key IDs to base64 raw Ed25519 public keys or PEM public keys, for key rotation. |
 | `RESEND_API_KEY` | Production | Resend API key. |
 | `EMAIL_FROM` | Production | Verified sender address. |
-| `EMAIL_VERIFICATION_URL` | No | Frontend verification URL. Defaults to `https://auth.thavarshan.com/verify-email`. |
+| `EMAIL_VERIFICATION_URL` | No | Frontend route that consumes the verification token. Set this explicitly; the API does not serve a verification page. Defaults to `https://auth.thavarshan.com/verify-email`. |
 
 In development, `EMAIL_VERIFICATION_URL` is logged with the verification token
 and `email_verification_sent` is returned as `false`. Never use development
@@ -333,6 +333,10 @@ Recommended options:
 
 Do not silently weaken Argon2id parameters to fit the free plan without a
 security review.
+
+The current production deployment completed Argon2id hashing before failing
+on missing email configuration, so the account's current CPU allocation is
+sufficient. This does not prove that the Workers Free plan is sufficient.
 
 ### Rate limiting
 
