@@ -1,4 +1,8 @@
-"""Repository adapters."""
+"""Cloudflare D1 implementations of the persistence contracts.
+
+These adapters translate repository operations to prepared statements without
+exposing database details to the application services.
+"""
 
 from __future__ import annotations
 

@@ -1,4 +1,8 @@
-"""Authentication flow."""
+"""Credential verification and authenticated session creation.
+
+The service owns login policy and delegates persistence and refresh-token
+lifecycle operations to their respective abstractions.
+"""
 
 from __future__ import annotations
 
@@ -27,7 +31,11 @@ if TYPE_CHECKING:
 
 
 class AuthenticationService:
-    """Verify credentials and open refresh sessions."""
+    """Verify credentials and open refresh sessions.
+
+    Unknown accounts follow the same password-verification path as known
+    accounts to reduce timing differences during credential checks.
+    """
 
     def __init__(self, users: UserRepository, sessions: SessionService) -> None:
         self._users = users
@@ -36,8 +44,13 @@ class AuthenticationService:
     async def authenticate(
         self, *, email: str, password: str
     ) -> tuple[dict[str, Any], str]:
-        """Verify credentials and open a new session."""
+        """Verify an eligible account and return its public data and token.
+
+        A successful check records the login timestamp before opening a new
+        refresh session. Inactive and unverified accounts are rejected.
+        """
         user = await self._users.find_by_email(email)
+
         if user is None:
             verify_password(password, DUMMY_PASSWORD_HASH)
             raise InvalidCredentialsError
@@ -47,6 +60,7 @@ class AuthenticationService:
             raise InactiveAccountError
         if user["email_verified_at"] is None:
             raise EmailNotVerifiedError
+
         user_id = str(user["id"])
         now_dt = utc_now()
         await self._users.record_login(user_id, to_iso(now_dt))

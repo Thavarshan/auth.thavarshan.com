@@ -1,4 +1,8 @@
-"""Application service bindings."""
+"""Bind application abstractions to their Worker-backed implementations.
+
+Factories resolve environment and database resources from the active request,
+then compose repositories and services at the API boundary.
+"""
 
 from __future__ import annotations
 
@@ -37,27 +41,36 @@ if TYPE_CHECKING:
 
 
 def _user_repository(request: Request) -> UserRepository:
+    """Build the user repository for the request's D1 database."""
     return D1UserRepository(dependencies.get_db(request))
 
 
 def _session_repository(request: Request) -> SessionRepository:
+    """Build the session repository for the request's D1 database."""
     return D1SessionRepository(dependencies.get_db(request))
 
 
 def _verification_repository(request: Request) -> VerificationRepository:
+    """Build the verification repository for the request's D1 database."""
     return D1VerificationRepository(dependencies.get_db(request))
 
 
 def _email_sender(request: Request) -> EmailSender:
+    """Build the Resend adapter from the request's Worker environment."""
     return ResendEmailSender(dependencies.get_env(request))
 
 
 def _access_token_service(request: Request) -> AccessTokenService:
+    """Build the token service from the request's Worker environment."""
     return AccessTokenService(dependencies.get_env(request))
 
 
 def register_services(container: ServiceContainer) -> None:
-    """Bind the application's request-scoped services."""
+    """Register repository, email, and business-service factories.
+
+    The nested factories compose dependencies through the same container so
+    all adapters use resources associated with the current request.
+    """
 
     def session_service(request: Request) -> SessionService:
         return SessionService(container.resolve(SessionRepository, request))

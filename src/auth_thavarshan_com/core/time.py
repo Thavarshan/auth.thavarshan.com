@@ -1,4 +1,9 @@
-"""UTC time helpers."""
+"""UTC time helpers used by persistence and token expiry logic.
+
+The database stores fixed-width ISO 8601 strings so that lexical comparison
+matches chronological comparison. All helpers in this module work in UTC to
+avoid depending on the host machine's local timezone.
+"""
 
 from __future__ import annotations
 
@@ -11,7 +16,11 @@ def utc_now() -> datetime:
 
 
 def to_iso(value: datetime) -> str:
-    """Format a datetime as a fixed-width UTC ISO 8601 string."""
+    """Format a datetime as a fixed-width UTC ISO 8601 string.
+
+    The trailing ``+00:00`` offset is replaced with ``Z`` to produce the
+    canonical representation used by the database.
+    """
     return (
         value.astimezone(UTC)
         .isoformat(timespec="seconds")

@@ -26,7 +26,7 @@ async def test_refresh_rotates_tokens(
     await verified_user()
     issued = await _tokens(login_user, user_payload)
     response = await client.post(
-        "/v1/auth/refresh",
+        "/v1/refresh",
         json={"refresh_token": issued["refresh_token"]},
     )
     assert response.status_code == 200, response.text
@@ -34,7 +34,7 @@ async def test_refresh_rotates_tokens(
     assert rotated["refresh_token"] != issued["refresh_token"]
     assert rotated["access_token"] != issued["access_token"]
     me = await client.get(
-        "/v1/auth/me",
+        "/v1/me",
         headers={"Authorization": f"Bearer {rotated['access_token']}"},
     )
     assert me.status_code == 200
@@ -50,19 +50,19 @@ async def test_reused_refresh_token_revokes_family(
     await verified_user()
     issued = await _tokens(login_user, user_payload)
     first = await client.post(
-        "/v1/auth/refresh",
+        "/v1/refresh",
         json={"refresh_token": issued["refresh_token"]},
     )
     assert first.status_code == 200
     replacement = first.json()["refresh_token"]
     reuse = await client.post(
-        "/v1/auth/refresh",
+        "/v1/refresh",
         json={"refresh_token": issued["refresh_token"]},
     )
     assert reuse.status_code == 401
     assert reuse.json()["error"]["code"] == "invalid_refresh_token"
     after = await client.post(
-        "/v1/auth/refresh",
+        "/v1/refresh",
         json={"refresh_token": replacement},
     )
     assert after.status_code == 401
@@ -79,8 +79,8 @@ async def test_concurrent_refresh_only_succeeds_once(
     issued = await _tokens(login_user, user_payload)
     payload = {"refresh_token": issued["refresh_token"]}
     responses = await asyncio.gather(
-        client.post("/v1/auth/refresh", json=payload),
-        client.post("/v1/auth/refresh", json=payload),
+        client.post("/v1/refresh", json=payload),
+        client.post("/v1/refresh", json=payload),
     )
     statuses = sorted(response.status_code for response in responses)
     assert statuses == [200, 401]
@@ -88,7 +88,7 @@ async def test_concurrent_refresh_only_succeeds_once(
         response for response in responses if response.status_code == 200
     )
     follow_up = await client.post(
-        "/v1/auth/refresh",
+        "/v1/refresh",
         json={"refresh_token": winner.json()["refresh_token"]},
     )
     assert follow_up.status_code == 401
@@ -108,7 +108,7 @@ async def test_refresh_rejects_expired_session(
         "UPDATE sessions SET expires_at = ?", ("2000-01-01T00:00:00Z",)
     )
     response = await client.post(
-        "/v1/auth/refresh",
+        "/v1/refresh",
         json={"refresh_token": issued["refresh_token"]},
     )
     assert response.status_code == 401
@@ -126,7 +126,7 @@ async def test_refresh_rejects_inactive_user(
     issued = await _tokens(login_user, user_payload)
     env.DB.connection.execute("UPDATE users SET is_active = 0")
     response = await client.post(
-        "/v1/auth/refresh",
+        "/v1/refresh",
         json={"refresh_token": issued["refresh_token"]},
     )
     assert response.status_code == 401
@@ -137,7 +137,7 @@ async def test_refresh_rejects_unknown_token(
 ) -> None:
     """Unknown refresh tokens are rejected."""
     response = await client.post(
-        "/v1/auth/refresh", json={"refresh_token": "x" * 32}
+        "/v1/refresh", json={"refresh_token": "x" * 32}
     )
     assert response.status_code == 401
 
@@ -171,17 +171,17 @@ async def test_logout_revokes_current_session(
     await verified_user()
     issued = await _tokens(login_user, user_payload)
     response = await client.post(
-        "/v1/auth/logout",
+        "/v1/logout",
         json={"refresh_token": issued["refresh_token"]},
     )
     assert response.status_code == 204
     refreshed = await client.post(
-        "/v1/auth/refresh",
+        "/v1/refresh",
         json={"refresh_token": issued["refresh_token"]},
     )
     assert refreshed.status_code == 401
     again = await client.post(
-        "/v1/auth/logout",
+        "/v1/logout",
         json={"refresh_token": issued["refresh_token"]},
     )
     assert again.status_code == 204
@@ -198,11 +198,11 @@ async def test_logout_does_not_revoke_other_sessions(
     first = await _tokens(login_user, user_payload)
     second = await _tokens(login_user, user_payload)
     await client.post(
-        "/v1/auth/logout",
+        "/v1/logout",
         json={"refresh_token": first["refresh_token"]},
     )
     refreshed = await client.post(
-        "/v1/auth/refresh",
+        "/v1/refresh",
         json={"refresh_token": second["refresh_token"]},
     )
     assert refreshed.status_code == 200
@@ -219,13 +219,13 @@ async def test_logout_all_revokes_every_session(
     first = await _tokens(login_user, user_payload)
     second = await _tokens(login_user, user_payload)
     response = await client.post(
-        "/v1/auth/logout-all",
+        "/v1/logout-all",
         headers={"Authorization": f"Bearer {first['access_token']}"},
     )
     assert response.status_code == 204
     for issued in (first, second):
         refreshed = await client.post(
-            "/v1/auth/refresh",
+            "/v1/refresh",
             json={"refresh_token": issued["refresh_token"]},
         )
         assert refreshed.status_code == 401
@@ -235,5 +235,5 @@ async def test_logout_all_requires_authentication(
     client: httpx.AsyncClient,
 ) -> None:
     """Logout-all requires a valid bearer token."""
-    response = await client.post("/v1/auth/logout-all")
+    response = await client.post("/v1/logout-all")
     assert response.status_code == 401

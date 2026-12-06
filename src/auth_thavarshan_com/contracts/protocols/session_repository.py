@@ -1,4 +1,8 @@
-"""Session repository contract."""
+"""Persistence contract for refresh sessions.
+
+A session family groups every token produced by repeated refreshes. Storing the
+family lets the service revoke all descendants when a rotated token is reused.
+"""
 
 from __future__ import annotations
 
@@ -20,7 +24,10 @@ class SessionRepository(Protocol):
         expires_at: str,
         now: str,
     ) -> None:
-        """Insert a session."""
+        """Insert a session.
+
+        When ``family_id`` is ``None``, the adapter starts a new session family.
+        """
         ...
 
     async def find_by_token_hash(
@@ -43,7 +50,12 @@ class SessionRepository(Protocol):
         expires_at: str,
         now: str,
     ) -> bool:
-        """Atomically replace an active session."""
+        """Atomically replace an active session.
+
+        Returns:
+            ``True`` when the old session was still active and the replacement
+            was inserted, otherwise ``False``.
+        """
         ...
 
     async def revoke(self, token_hash: str, now: str) -> None:

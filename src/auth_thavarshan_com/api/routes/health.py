@@ -1,4 +1,4 @@
-"""Health endpoint."""
+"""Liveness route for checking whether the application can serve requests."""
 
 from __future__ import annotations
 
@@ -11,5 +11,5 @@ router = APIRouter()
 
 @router.get("/health", response_model=HealthResponse)
 async def health() -> HealthResponse:
-    """Return a lightweight liveness response."""
+    """Return a liveness response without querying external dependencies."""
     return HealthResponse(status="ok")

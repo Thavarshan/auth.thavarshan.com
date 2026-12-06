@@ -59,7 +59,7 @@ async def test_cors_allows_configured_origin(
 ) -> None:
     """Preflight requests from configured origins are allowed."""
     response = await client.options(
-        "/v1/auth/login",
+        "/v1/login",
         headers={
             "Origin": "https://app.example.com",
             "Access-Control-Request-Method": "POST",
@@ -81,7 +81,7 @@ async def test_cors_rejects_unconfigured_origin(
 ) -> None:
     """Origins not explicitly configured receive no CORS permission."""
     response = await client.options(
-        "/v1/auth/login",
+        "/v1/login",
         headers={
             "Origin": "https://evil.example",
             "Access-Control-Request-Method": "POST",
@@ -96,7 +96,7 @@ async def test_oversized_body_is_rejected(
 ) -> None:
     """Requests above the configured body limit are refused."""
     response = await client.post(
-        "/v1/auth/register",
+        "/v1/register",
         content=b"x" * 20_000,
         headers={"Content-Type": "application/json"},
     )
@@ -130,7 +130,7 @@ async def test_unhandled_errors_do_not_leak_internals(
 
         monkeypatch.setattr(api_dependencies, "get_db", broken_db)
         response = await client.get(
-            "/v1/auth/me",
+            "/v1/me",
             headers={"Authorization": f"Bearer {access_token}"},
         )
     assert response.status_code == 500
@@ -151,7 +151,7 @@ async def test_inactive_user_cannot_read_profile(
     access_token = login.json()["access_token"]
     env.DB.connection.execute("UPDATE users SET is_active = 0")
     response = await client.get(
-        "/v1/auth/me",
+        "/v1/me",
         headers={"Authorization": f"Bearer {access_token}"},
     )
     assert response.status_code == 403
@@ -358,7 +358,7 @@ async def test_oversized_streamed_body_is_rejected(
         yield b"x" * 10_000
 
     response = await client.post(
-        "/v1/auth/register",
+        "/v1/register",
         content=chunks(),
         headers={"Content-Type": "application/json"},
     )
@@ -459,7 +459,7 @@ async def test_me_rejects_deleted_user(
     access_token = login.json()["access_token"]
     env.DB.connection.execute("DELETE FROM users")
     response = await client.get(
-        "/v1/auth/me",
+        "/v1/me",
         headers={"Authorization": f"Bearer {access_token}"},
     )
     assert response.status_code == 401

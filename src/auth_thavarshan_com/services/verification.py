@@ -1,4 +1,9 @@
-"""Email verification flow."""
+"""Single-use email verification token consumption.
+
+Tokens are hashed before lookup and atomically consumed by the repository so
+expired, previously used, or concurrently submitted tokens cannot verify an
+account again.
+"""
 
 from __future__ import annotations
 
@@ -17,16 +22,21 @@ if TYPE_CHECKING:
 
 
 class VerificationService:
-    """Consume verification tokens and verify email addresses."""
+    """Consume verification tokens and verify email addresses.
+
+    The service checks token state and delegates the final conditional update
+    to the verification repository to guard against concurrent requests.
+    """
 
     def __init__(self, verifications: VerificationRepository) -> None:
         self._verifications = verifications
 
     async def verify_email(self, raw_token: str) -> str:
-        """Consume a token and mark the user's email as verified."""
+        """Consume a valid token and return the verified user's identifier."""
         token_hash = hash_token(raw_token)
         row = await self._verifications.find_by_token_hash(token_hash)
         now = to_iso(utc_now())
+
         if (
             row is None
             or row["used_at"] is not None
@@ -40,4 +50,5 @@ class VerificationService:
         )
         if not consumed:
             raise InvalidVerificationTokenError
+
         return user_id

@@ -23,7 +23,7 @@ async def test_me_reports_admin_status(
     )
     login = await login_user(user_payload["email"], user_payload["password"])
     response = await client.get(
-        "/v1/auth/me",
+        "/v1/me",
         headers={"Authorization": f"Bearer {login.json()['access_token']}"},
     )
     assert response.status_code == 200, response.text

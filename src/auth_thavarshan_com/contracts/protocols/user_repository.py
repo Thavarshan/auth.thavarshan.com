@@ -1,4 +1,9 @@
-"""User repository contract."""
+"""Persistence contract for user records.
+
+Repositories return plain mappings so services do not depend on an ORM or on
+the concrete D1 adapter. Public-profile reads intentionally omit password and
+verification internals.
+"""
 
 from __future__ import annotations
 
@@ -40,7 +45,11 @@ class UserRepository(Protocol):
         *,
         now: str,
     ) -> Mapping[str, Any] | None:
-        """Update mutable profile fields and return the public profile."""
+        """Update mutable profile fields and return the public profile.
+
+        The adapter must reject unknown field names rather than interpolating
+        arbitrary keys into SQL.
+        """
         ...
 
     async def record_login(self, user_id: str, now: str) -> None:

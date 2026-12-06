@@ -1,4 +1,8 @@
-"""Refresh-session lifecycle."""
+"""Refresh-session creation, rotation, and revocation.
+
+Opaque refresh tokens are returned only to clients; repositories receive their
+SHA-256 hashes and persist session-family metadata for reuse detection.
+"""
 
 from __future__ import annotations
 
@@ -26,7 +30,11 @@ if TYPE_CHECKING:
 
 
 class SessionService:
-    """Manage refresh sessions for authenticated users."""
+    """Manage refresh sessions for authenticated users.
+
+    Session state is persisted through the repository, while token generation
+    and hashing use the security token primitives.
+    """
 
     def __init__(self, sessions: SessionRepository) -> None:
         self._sessions = sessions
@@ -37,7 +45,7 @@ class SessionService:
         *,
         now_dt: datetime | None = None,
     ) -> str:
-        """Open a new refresh session and return the opaque token."""
+        """Persist a new session and return its unpersisted opaque token."""
         current = now_dt or utc_now()
         token = generate_refresh_token()
         await self._sessions.create(
@@ -50,8 +58,13 @@ class SessionService:
         return token
 
     async def rotate_refresh_token(self, raw_token: str) -> tuple[str, str]:
-        """Rotate a refresh token atomically and return (user_id, new token)."""
+        """Replace a valid token and return the user ID and new token.
+
+        Reuse of a revoked token revokes its entire family. Expired tokens and
+        tokens belonging to inactive users cannot be rotated.
+        """
         session = await self._sessions.find_by_token_hash(hash_token(raw_token))
+
         if session is None:
             raise InvalidRefreshTokenError
         now_dt = utc_now()
@@ -78,12 +91,13 @@ class SessionService:
         if not rotated:
             await self._sessions.revoke_family(family_id, now)
             raise RefreshTokenReuseError
+
         return user_id, new_token
 
     async def revoke_session(self, raw_token: str) -> None:
-        """Revoke the session identified by a refresh token, if it exists."""
+        """Revoke the matching active session, if one exists."""
         await self._sessions.revoke(hash_token(raw_token), to_iso(utc_now()))
 
     async def revoke_all_sessions(self, user_id: str) -> None:
-        """Revoke every active session belonging to a user."""
+        """Revoke all active refresh sessions belonging to ``user_id``."""
         await self._sessions.revoke_all(user_id, to_iso(utc_now()))

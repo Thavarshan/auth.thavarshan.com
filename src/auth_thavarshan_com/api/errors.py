@@ -1,4 +1,9 @@
-"""API error payloads and centralized exception handling."""
+"""Stable JSON error envelopes and centralized exception handling.
+
+Known API and validation errors retain their public status and codes.
+Unexpected exceptions are logged with request context and returned as generic
+server errors.
+"""
 
 from __future__ import annotations
 
@@ -18,21 +23,23 @@ if TYPE_CHECKING:
 def error_payload(
     code: str, message: str, fields: list[dict[str, str]] | None = None
 ) -> dict[str, Any]:
-    """Build the stable error envelope."""
+    """Build the shared ``{"error": ...}`` response structure."""
     error: dict[str, Any] = {"code": code, "message": message}
+
     if fields is not None:
         error["fields"] = fields
+
     return {"error": error}
 
 
 class ErrorHandler:
-    """Render every exception through one stable error pipeline."""
+    """Register handlers that map exceptions to the public error contract."""
 
     def __init__(self, logger: logging.Logger | None = None) -> None:
         self._logger = logger or logging.getLogger(__name__)
 
     def register(self, app: FastAPI) -> None:
-        """Register all exception handlers on the application."""
+        """Attach handlers for domain, validation, and unexpected errors."""
         app.add_exception_handler(
             ApiError, cast("HTTPExceptionHandler", self.handle_api_error)
         )
@@ -47,7 +54,7 @@ class ErrorHandler:
     async def handle_api_error(
         self, _request: Request, exc: ApiError
     ) -> JSONResponse:
-        """Render a safe, consistent API error."""
+        """Preserve a domain error's status and public code and message."""
         return JSONResponse(
             status_code=exc.status_code,
             content=error_payload(exc.code, exc.message),
@@ -56,8 +63,9 @@ class ErrorHandler:
     async def handle_validation_error(
         self, _request: Request, exc: RequestValidationError
     ) -> JSONResponse:
-        """Render sanitized request validation errors."""
+        """Return at most twenty validation locations without input values."""
         fields: list[dict[str, str]] = []
+
         for error in exc.errors()[:20]:
             location = [
                 str(part) for part in error.get("loc", ()) if part != "body"
@@ -68,6 +76,7 @@ class ErrorHandler:
                     "message": str(error.get("msg", "Invalid value")),
                 }
             )
+
         return JSONResponse(
             status_code=422,
             content=error_payload(
@@ -78,7 +87,7 @@ class ErrorHandler:
     async def handle_unhandled_error(
         self, request: Request, exc: Exception
     ) -> JSONResponse:
-        """Log the failure and return a generic error response."""
+        """Log request context and return a response that hides internals."""
         request_id = getattr(request.state, "request_id", "-")
         self._logger.error(
             "Unhandled API error: %s",

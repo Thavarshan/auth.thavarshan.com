@@ -1,4 +1,8 @@
-"""Resend email delivery and verification-link construction."""
+"""Verification email payload construction and Resend transport.
+
+The Worker fetch API is preferred when available; local Python execution uses
+the standard library transport in a worker thread.
+"""
 
 from __future__ import annotations
 
@@ -28,7 +32,7 @@ def is_development(env: Any) -> bool:
 
 
 def verification_url(env: Any, token: str) -> str:
-    """Build the user-facing email verification URL."""
+    """Build the configured frontend URL with a safely encoded token."""
     base = (
         env_value(
             env,
@@ -42,6 +46,7 @@ def verification_url(env: Any, token: str) -> str:
 
 
 def _post_resend_stdlib(api_key: str, payload: dict[str, Any]) -> None:
+    """Send a JSON email request through the standard-library HTTP client."""
     body = json.dumps(payload).encode("utf-8")
     request = UrlRequest(
         RESEND_ENDPOINT,
@@ -63,6 +68,7 @@ def _post_resend_stdlib(api_key: str, payload: dict[str, Any]) -> None:
 
 
 async def _post_resend(api_key: str, payload: dict[str, Any]) -> None:
+    """Send the payload using Worker fetch or the local stdlib fallback."""
     try:
         workers_module = importlib.import_module("workers")
     except ImportError:
@@ -88,7 +94,12 @@ async def _post_resend(api_key: str, payload: dict[str, Any]) -> None:
 async def send_verification_email(
     env: Any, *, to_email: str, token: str
 ) -> bool:
-    """Send a verification email, returning whether delivery was attempted."""
+    """Send a verification link or log it in an explicitly non-production mode.
+
+    Returns ``False`` only when development configuration intentionally skips
+    provider delivery; missing production credentials and transport failures
+    raise ``EmailDeliveryError``.
+    """
     api_key = env_value(env, "RESEND_API_KEY")
     sender = env_value(env, "EMAIL_FROM")
     url = verification_url(env, token)
@@ -97,6 +108,7 @@ async def send_verification_email(
             logger.warning("Development email verification URL: %s", url)
             return False
         raise EmailDeliveryError("Email delivery is not configured")
+
     payload: dict[str, Any] = {
         "from": sender,
         "to": [to_email],

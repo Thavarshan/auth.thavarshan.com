@@ -1,4 +1,8 @@
-"""Shared test fixtures and a SQLite-backed D1-compatible adapter."""
+"""Shared fixtures and a small SQLite adapter for the D1 repository contract.
+
+Tests exercise the real ASGI application while replacing Cloudflare bindings
+with local database and environment objects.
+"""
 
 from __future__ import annotations
 
@@ -27,14 +31,18 @@ MIGRATIONS = sorted(
 
 @dataclass
 class LocalResult:
-    """A minimal D1 result object."""
+    """Represent the rows and metadata returned by a D1 operation."""
 
     results: list[dict[str, Any]]
     meta: dict[str, Any]
 
 
 class LocalStatement:
-    """A SQLite-backed stand-in for a D1 prepared statement."""
+    """Mimic the prepared-statement methods used by the D1 adapter.
+
+    Binding returns a new statement object so each test operation retains its
+    own SQL parameters, like the Worker database API.
+    """
 
     def __init__(
         self,
@@ -47,15 +55,19 @@ class LocalStatement:
         self.params = tuple(params)
 
     def bind(self, *params: Any) -> LocalStatement:
+        """Return a statement with the supplied bound parameters."""
         return LocalStatement(self.database, self.sql, params)
 
     async def run(self) -> LocalResult:
+        """Execute the statement and return D1-shaped results."""
         return self.database.execute(self.sql, self.params)
 
     async def all(self) -> LocalResult:
+        """Execute the statement and return all selected rows."""
         return self.database.execute(self.sql, self.params)
 
     async def first(self, column: str | None = None) -> Any:
+        """Return the first selected row or the requested column value."""
         result = self.database.execute(self.sql, self.params)
         if not result.results:
             return None
@@ -65,6 +77,7 @@ class LocalStatement:
         return row
 
     async def raw(self, columnNames: bool = False) -> list[list[Any]]:  # noqa: N803
+        """Return rows as lists, optionally prefixing the column names."""
         result = self.database.execute(self.sql, self.params)
         rows = [list(row.values()) for row in result.results]
         if columnNames and result.results:
@@ -73,7 +86,11 @@ class LocalStatement:
 
 
 class LocalD1:
-    """A small D1-compatible adapter backed by real SQLite."""
+    """Provide the prepared-statement and batch surface used by repositories.
+
+    Migrations are applied to a fresh in-memory database by default, with
+    foreign-key enforcement enabled to match the production schema.
+    """
 
     def __init__(self, path: str = ":memory:") -> None:
         self.connection = sqlite3.connect(path, isolation_level=None)
@@ -83,9 +100,11 @@ class LocalD1:
             self.connection.executescript(migration.read_text(encoding="utf-8"))
 
     def prepare(self, sql: str) -> LocalStatement:
+        """Create an unbound statement for ``sql``."""
         return LocalStatement(self, sql)
 
     def execute(self, sql: str, params: Sequence[Any]) -> LocalResult:
+        """Run SQL with bound parameters and normalize the result metadata."""
         cursor = self.connection.execute(sql, tuple(params))
         if cursor.description is not None:
             rows = [dict(row) for row in cursor.fetchall()]
@@ -98,6 +117,7 @@ class LocalD1:
     async def batch(
         self, statements: Sequence[LocalStatement]
     ) -> list[LocalResult]:
+        """Run a transaction and roll it back if any statement fails."""
         self.connection.execute("BEGIN")
         try:
             results = [
@@ -111,12 +131,13 @@ class LocalD1:
             raise
 
     async def exec(self, sql: str) -> dict[str, int]:
+        """Execute migration-style SQL and return D1-shaped metadata."""
         self.connection.executescript(sql)
         return {"count": 1, "duration": 0}
 
 
 class TestEnv:
-    """A mutable stand-in for the Cloudflare Worker environment."""
+    """Hold configurable bindings expected by the application during tests."""
 
     def __init__(self, database: LocalD1, private_key: str) -> None:
         self.DB = database
@@ -128,7 +149,7 @@ class TestEnv:
 
 
 class EnvMiddleware:
-    """Inject the test environment into each ASGI request scope."""
+    """Add the Worker-like environment binding to HTTP request scopes."""
 
     def __init__(self, application: Any, env: Any) -> None:
         self.application = application
@@ -140,6 +161,7 @@ class EnvMiddleware:
         receive: Callable[[], Any],
         send: Callable[[Any], Any],
     ) -> None:
+        """Pass the ASGI call through after adding the environment binding."""
         if scope["type"] in {"http", "websocket"}:
             scope["env"] = self.env
         await self.application(scope, receive, send)
@@ -147,7 +169,7 @@ class EnvMiddleware:
 
 @pytest.fixture(scope="session")
 def private_key() -> str:
-    """Return a stable base64-encoded Ed25519 private seed for tests."""
+    """Generate one session-stable base64 Ed25519 seed for token tests."""
     key = Ed25519PrivateKey.generate()
     raw = key.private_bytes(
         serialization.Encoding.Raw,
@@ -159,7 +181,7 @@ def private_key() -> str:
 
 @pytest.fixture
 def env(private_key: str) -> Iterator[TestEnv]:
-    """Return a fresh environment with an isolated SQLite database."""
+    """Yield a test environment and close its isolated database afterward."""
     database = LocalD1()
     try:
         yield TestEnv(database, private_key)
@@ -169,7 +191,7 @@ def env(private_key: str) -> Iterator[TestEnv]:
 
 @pytest.fixture
 async def client(env: TestEnv) -> AsyncIterator[httpx.AsyncClient]:
-    """Return an HTTP client that exercises the real ASGI application."""
+    """Yield an ASGI client backed by the local Worker environment adapter."""
     transport = httpx.ASGITransport(
         app=EnvMiddleware(app, env)  # type: ignore[arg-type]
     )
@@ -181,7 +203,7 @@ async def client(env: TestEnv) -> AsyncIterator[httpx.AsyncClient]:
 
 @pytest.fixture
 def outbox() -> list[tuple[str, str]]:
-    """Collect verification emails instead of sending them."""
+    """Collect recipient/token pairs emitted by registration tests."""
     return []
 
 
@@ -189,7 +211,7 @@ def outbox() -> list[tuple[str, str]]:
 def capture_email(
     monkeypatch: pytest.MonkeyPatch, outbox: list[tuple[str, str]]
 ) -> None:
-    """Replace the email boundary with an in-memory outbox."""
+    """Patch the email boundary so tests do not contact an external provider."""
 
     async def fake_send(env: Any, *, to_email: str, token: str) -> bool:
         outbox.append((to_email, token))
@@ -200,7 +222,7 @@ def capture_email(
 
 @pytest.fixture
 def user_payload() -> dict[str, Any]:
-    """Return a valid registration payload."""
+    """Return the default valid registration body for API tests."""
     return {
         "first_name": "Ada",
         "last_name": "Lovelace",
@@ -215,7 +237,7 @@ def user_payload() -> dict[str, Any]:
 def register(
     client: httpx.AsyncClient,
 ) -> Callable[..., Any]:
-    """Return a helper that registers a user."""
+    """Provide a registration helper that accepts payload overrides."""
 
     async def _register(**overrides: Any) -> httpx.Response:
         payload = {
@@ -227,7 +249,7 @@ def register(
             "date_of_birth": "1990-01-02",
         }
         payload.update(overrides)
-        return await client.post("/v1/auth/register", json=payload)
+        return await client.post("/v1/register", json=payload)
 
     return _register
 
@@ -238,15 +260,13 @@ def verified_user(
     register: Callable[..., Any],
     outbox: list[tuple[str, str]],
 ) -> Callable[..., Any]:
-    """Return a helper that registers and verifies a user."""
+    """Provide a helper that registers a user and consumes its email token."""
 
     async def _verified(**overrides: Any) -> dict[str, Any]:
         response = await register(**overrides)
         assert response.status_code == 201, response.text
         token = outbox[-1][1]
-        verified = await client.post(
-            "/v1/auth/verify-email", json={"token": token}
-        )
+        verified = await client.post("/v1/verify-email", json={"token": token})
         assert verified.status_code == 200, verified.text
         return response.json()["user"]
 
@@ -255,11 +275,11 @@ def verified_user(
 
 @pytest.fixture
 def login_user(client: httpx.AsyncClient) -> Callable[..., Any]:
-    """Return a helper that logs a user in."""
+    """Provide a login helper using the public authentication endpoint."""
 
     async def _login(email: str, password: str) -> httpx.Response:
         return await client.post(
-            "/v1/auth/login",
+            "/v1/login",
             json={"email": email, "password": password},
         )
 

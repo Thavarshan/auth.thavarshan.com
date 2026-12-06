@@ -1,4 +1,8 @@
-"""D1-backed email verification repository."""
+"""D1 persistence adapter for one-time email verification tokens.
+
+Only token hashes are persisted, and conditional updates ensure consumption
+cannot succeed for an expired or previously used token.
+"""
 
 from __future__ import annotations
 
@@ -19,7 +23,7 @@ if TYPE_CHECKING:
 
 
 class D1VerificationRepository:
-    """Persist email verification tokens in Cloudflare D1."""
+    """Implement verification-token persistence using Cloudflare D1."""
 
     def __init__(self, db: Database) -> None:
         self._db = db
@@ -32,7 +36,7 @@ class D1VerificationRepository:
         expires_at: str,
         now: str,
     ) -> None:
-        """Insert a verification token."""
+        """Insert the hashed token and its validity window."""
         await execute(
             self._db,
             "INSERT INTO email_verification_tokens "
@@ -44,7 +48,7 @@ class D1VerificationRepository:
     async def find_by_token_hash(
         self, token_hash: str
     ) -> Mapping[str, Any] | None:
-        """Fetch a verification token by hash."""
+        """Fetch token state without returning its stored hash."""
         return await fetch_one(
             self._db,
             "SELECT id, user_id, expires_at, used_at "
@@ -53,7 +57,11 @@ class D1VerificationRepository:
         )
 
     async def consume(self, *, token_id: str, user_id: str, now: str) -> bool:
-        """Atomically consume a token and verify its user."""
+        """Consume an unexpired token and mark its user verified.
+
+        All conditional updates are submitted in one D1 batch; the result
+        reports whether the token's single-use transition succeeded.
+        """
         statements = [
             self._db.prepare(
                 "UPDATE email_verification_tokens SET used_at = ? "
@@ -69,4 +77,5 @@ class D1VerificationRepository:
             ).bind(now, user_id),
         ]
         results = await execute_batch(self._db, statements)
+
         return result_changes(results[0]) == 1

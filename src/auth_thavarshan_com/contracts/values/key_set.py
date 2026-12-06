@@ -1,4 +1,4 @@
-"""Verification key-set value."""
+"""Immutable value object holding signing and verification keys."""
 
 from __future__ import annotations
 
@@ -15,7 +15,11 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class KeySet:
-    """The active signing key and every accepted verification key."""
+    """The active signing key and every accepted verification key.
+
+    During key rotation the active key signs new tokens while older public keys
+    remain available for verification until existing tokens expire.
+    """
 
     signing: SigningKey
     public_keys: dict[str, Ed25519PublicKey]

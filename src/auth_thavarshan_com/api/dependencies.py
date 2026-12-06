@@ -1,4 +1,8 @@
-"""FastAPI dependencies and request-scoped adapters."""
+"""FastAPI dependencies for Worker resources and application services.
+
+These adapters read bindings from the active ASGI request and translate access
+token claims into the authenticated user identifier used by protected routes.
+"""
 
 from __future__ import annotations
 
@@ -27,7 +31,7 @@ def get_env(request: Request) -> Any:
 
 
 def get_db(request: Request) -> Any:
-    """Return the D1 binding for this request."""
+    """Return the D1 binding from an object or mapping-style environment."""
     env = get_env(request)
     db: Any = getattr(env, "DB", None)
     if db is None and isinstance(env, Mapping):
@@ -95,7 +99,11 @@ def get_profile_service(request: Request) -> ProfileService:
 
 
 async def current_user_id(request: Request) -> str:
-    """Authenticate a bearer access token without querying the database."""
+    """Validate the bearer token locally and return its subject claim.
+
+    Missing credentials and invalid tokens are converted to public API errors;
+    access-token verification does not require a database lookup.
+    """
     header = request.headers.get("authorization", "")
     scheme, _, token = header.partition(" ")
     token = token.strip()

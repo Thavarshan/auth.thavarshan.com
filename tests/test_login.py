@@ -131,7 +131,7 @@ async def test_me_returns_public_profile(
     login = await login_user(user_payload["email"], user_payload["password"])
     access_token = login.json()["access_token"]
     response = await client.get(
-        "/v1/auth/me",
+        "/v1/me",
         headers={"Authorization": f"Bearer {access_token}"},
     )
     assert response.status_code == 200, response.text
@@ -147,7 +147,7 @@ async def test_me_requires_authentication(
     client: httpx.AsyncClient,
 ) -> None:
     """Missing bearer tokens are rejected."""
-    response = await client.get("/v1/auth/me")
+    response = await client.get("/v1/me")
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "missing_token"
 
@@ -157,7 +157,7 @@ async def test_me_rejects_invalid_token(
 ) -> None:
     """Malformed bearer tokens are rejected."""
     response = await client.get(
-        "/v1/auth/me",
+        "/v1/me",
         headers={"Authorization": "Bearer not-a-jwt"},
     )
     assert response.status_code == 401

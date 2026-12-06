@@ -1,4 +1,8 @@
-"""Laravel-style HTTP kernel."""
+"""Application bootstrap and request lifecycle middleware.
+
+The kernel configures FastAPI, exposes the service container to requests, and
+adds request identifiers and structured access logging.
+"""
 
 from __future__ import annotations
 
@@ -22,7 +26,11 @@ if TYPE_CHECKING:
 
 
 class HttpKernel:
-    """Bootstrap the application and wrap each request lifecycle."""
+    """Configure the ASGI app and wrap requests with common lifecycle behavior.
+
+    Routes and exception translation are provided by dedicated adapters so the
+    kernel remains responsible for application-wide setup and request context.
+    """
 
     def __init__(
         self,
@@ -42,7 +50,7 @@ class HttpKernel:
         self._logger = logger or logging.getLogger("auth_thavarshan_com.http")
 
     def boot(self) -> FastAPI:
-        """Build and configure the FastAPI application."""
+        """Create FastAPI and register middleware, errors, and routes."""
         app = FastAPI(
             title=self._title,
             version=self._version,
@@ -56,6 +64,7 @@ class HttpKernel:
         app.middleware("http")(self.handle)
         self._error_handler.register(app)
         self._dispatcher.register(app)
+
         return app
 
     async def handle(
@@ -63,11 +72,16 @@ class HttpKernel:
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
-        """Run the request through the kernel pipeline."""
+        """Attach request context, log the outcome, and return the response.
+
+        Failures are logged and re-raised so the registered exception handlers
+        can translate them into the public error format.
+        """
         request_id = uuid.uuid4().hex
         request.state.request_id = request_id
         request.scope["container"] = self._container
         started = time.perf_counter()
+
         try:
             response = await call_next(request)
         except Exception:
@@ -78,6 +92,7 @@ class HttpKernel:
                 extra={"request_id": request_id},
             )
             raise
+
         elapsed_ms = (time.perf_counter() - started) * 1000
         self._logger.info(
             "%s %s %s %.1fms",

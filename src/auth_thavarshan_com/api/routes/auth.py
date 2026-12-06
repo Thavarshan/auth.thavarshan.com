@@ -1,4 +1,8 @@
-"""Authentication routes."""
+"""Routes for account registration, verification, login, and sessions.
+
+Handlers validate transport models, delegate business rules to services, and
+translate domain exceptions into the stable public API error contract.
+"""
 
 from __future__ import annotations
 
@@ -40,7 +44,7 @@ router = APIRouter()
 
 
 @router.post(
-    "/v1/auth/register",
+    "/v1/register",
     response_model=RegisterResponse,
     status_code=201,
 )
@@ -79,12 +83,12 @@ async def register(
     )
 
 
-@router.post("/v1/auth/verify-email", response_model=MessageResponse)
+@router.post("/v1/verify-email", response_model=MessageResponse)
 async def verify_email_endpoint(
     body: VerifyEmailRequest,
     verification_service: VerificationServiceDep,
 ) -> MessageResponse:
-    """Consume an email verification token."""
+    """Consume a one-time email verification token."""
     try:
         await verification_service.verify_email(body.token)
     except InvalidVerificationTokenError as exc:
@@ -96,13 +100,13 @@ async def verify_email_endpoint(
     return MessageResponse(message="Email verified")
 
 
-@router.post("/v1/auth/login", response_model=TokenResponse)
+@router.post("/v1/login", response_model=TokenResponse)
 async def login(
     body: LoginRequest,
     authentication_service: AuthenticationServiceDep,
     token_service: AccessTokenServiceDep,
 ) -> TokenResponse:
-    """Authenticate a user and issue a token pair."""
+    """Authenticate an eligible user and issue a new token pair."""
     try:
         user, refresh_token = await authentication_service.authenticate(
             email=str(body.email),
@@ -126,13 +130,13 @@ async def login(
     )
 
 
-@router.post("/v1/auth/refresh", response_model=TokenResponse)
+@router.post("/v1/refresh", response_model=TokenResponse)
 async def refresh(
     body: RefreshRequest,
     session_service: SessionServiceDep,
     token_service: AccessTokenServiceDep,
 ) -> TokenResponse:
-    """Rotate a refresh token and issue a fresh token pair."""
+    """Rotate the supplied refresh token and return a new token pair."""
     try:
         user_id, refresh_token = await session_service.rotate_refresh_token(
             body.refresh_token
@@ -149,7 +153,7 @@ async def refresh(
     )
 
 
-@router.post("/v1/auth/logout", status_code=204)
+@router.post("/v1/logout", status_code=204)
 async def logout(
     body: LogoutRequest, session_service: SessionServiceDep
 ) -> Response:
@@ -158,7 +162,7 @@ async def logout(
     return Response(status_code=204)
 
 
-@router.post("/v1/auth/logout-all", status_code=204)
+@router.post("/v1/logout-all", status_code=204)
 async def logout_all(
     user_id: CurrentUser, session_service: SessionServiceDep
 ) -> Response:

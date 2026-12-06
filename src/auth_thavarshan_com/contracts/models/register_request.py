@@ -1,4 +1,4 @@
-"""Registration input."""
+"""Request model for creating a new account."""
 
 from __future__ import annotations
 
@@ -15,7 +15,12 @@ from auth_thavarshan_com.core.validation import (
 
 
 class RegisterRequest(BaseModel):
-    """Registration input."""
+    """Registration input accepted by ``POST /v1/register``.
+
+    Field validators normalize names and phone numbers and enforce the same
+    password policy used outside the HTTP layer. Email normalization happens
+    in the route so the original input remains available to the model.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -29,19 +34,23 @@ class RegisterRequest(BaseModel):
     @field_validator("first_name", "last_name")
     @classmethod
     def _validate_name(cls, value: str) -> str:
+        """Normalize and validate a first or last name."""
         return normalize_name(value)
 
     @field_validator("phone")
     @classmethod
     def _validate_phone(cls, value: str) -> str:
+        """Normalize and validate an international phone number."""
         return normalize_phone(value)
 
     @field_validator("password")
     @classmethod
     def _validate_password(cls, value: str) -> str:
+        """Apply the central password-strength policy."""
         return validate_password_strength(value)
 
     @field_validator("date_of_birth")
     @classmethod
     def _validate_date_of_birth(cls, value: date | None) -> date | None:
+        """Reject implausible or future dates of birth."""
         return validate_date_of_birth(value)

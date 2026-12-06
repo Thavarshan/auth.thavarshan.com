@@ -1,4 +1,9 @@
-"""D1 database contract."""
+"""Contract for the D1 database binding.
+
+Repositories accept this protocol rather than a concrete D1 type. Production
+uses the Cloudflare binding; tests use a SQLite-backed adapter with the same
+shape.
+"""
 
 from __future__ import annotations
 
@@ -16,7 +21,14 @@ class Database(Protocol):
     """The D1 binding surface used by repositories."""
 
     def prepare(self, query: str) -> D1Statement:
-        """Prepare a SQL statement."""
+        """Prepare a SQL statement.
+
+        Args:
+            query: SQL text with positional ``?`` placeholders.
+
+        Returns:
+            A statement that can be bound and executed.
+        """
         ...
 
     async def batch(self, statements: Sequence[D1Statement]) -> Sequence[Any]:

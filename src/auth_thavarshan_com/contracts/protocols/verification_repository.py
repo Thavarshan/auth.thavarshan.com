@@ -1,4 +1,8 @@
-"""Verification repository contract."""
+"""Persistence contract for email verification tokens.
+
+Tokens are single-use. The adapter consumes a token and marks the associated
+user as verified in one atomic batch so a retry cannot verify twice.
+"""
 
 from __future__ import annotations
 
@@ -29,5 +33,10 @@ class VerificationRepository(Protocol):
         ...
 
     async def consume(self, *, token_id: str, user_id: str, now: str) -> bool:
-        """Atomically consume a token and verify its user."""
+        """Atomically consume a token and verify its user.
+
+        Returns:
+            ``True`` when the token was still unused and unexpired, otherwise
+            ``False``.
+        """
         ...

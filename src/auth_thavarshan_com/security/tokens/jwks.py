@@ -1,4 +1,8 @@
-"""JSON Web Key Set construction."""
+"""Build a public JWKS document from the configured verification keys.
+
+The private signing key is never included; each published entry contains only
+the raw Ed25519 public key and its associated verification metadata.
+"""
 
 from __future__ import annotations
 
@@ -10,9 +14,10 @@ from auth_thavarshan_com.security.tokens.keys import key_set, public_raw
 
 
 def build_jwks(env: Any) -> dict[str, Any]:
-    """Build the public JSON Web Key Set for the configured keys."""
+    """Return all configured public keys in deterministic key-ID order."""
     keys = key_set(env)
     jwks: list[dict[str, str]] = []
+
     for kid, public_key in sorted(keys.public_keys.items()):
         jwks.append(
             {
@@ -24,4 +29,5 @@ def build_jwks(env: Any) -> dict[str, Any]:
                 "alg": ALGORITHM,
             }
         )
+
     return {"keys": jwks}

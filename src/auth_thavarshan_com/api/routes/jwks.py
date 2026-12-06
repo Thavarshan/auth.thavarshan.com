@@ -1,4 +1,4 @@
-"""JWKS endpoint."""
+"""Public route for access-token verification keys."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ router = APIRouter()
 
 @router.get("/.well-known/jwks.json")
 async def jwks(token_service: AccessTokenServiceDep) -> JSONResponse:
-    """Publish the Ed25519 public keys used to verify access tokens."""
+    """Publish configured Ed25519 public keys with a short public cache."""
     return JSONResponse(
         content=token_service.jwks(),
         headers={"Cache-Control": "public, max-age=300"},

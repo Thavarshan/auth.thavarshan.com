@@ -241,7 +241,7 @@ async function register(input: {
   password: string;
   dateOfBirth?: string;
 }) {
-  const response = await fetch(`${API}/v1/auth/register`, {
+  const response = await fetch(`${API}/v1/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -270,7 +270,7 @@ frontend must read that token and call the API:
 
 ```ts
 async function verifyEmail(token: string) {
-  const response = await fetch(`${API}/v1/auth/verify-email`, {
+  const response = await fetch(`${API}/v1/verify-email`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ token }),
@@ -288,7 +288,7 @@ After success, redirect the user to the login page.
 
 ```ts
 async function login(email: string, password: string) {
-  const response = await fetch(`${API}/v1/auth/login`, {
+  const response = await fetch(`${API}/v1/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, password }),
@@ -313,7 +313,7 @@ and can be kept in memory.
 
 ```ts
 async function getMe(accessToken: string) {
-  const response = await fetch(`${API}/v1/auth/me`, {
+  const response = await fetch(`${API}/v1/me`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
 
@@ -331,7 +331,7 @@ that as reuse and revokes the session family.
 
 ```ts
 async function refresh(refreshToken: string) {
-  const response = await fetch(`${API}/v1/auth/refresh`, {
+  const response = await fetch(`${API}/v1/refresh`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ refresh_token: refreshToken }),
@@ -355,7 +355,7 @@ Recommended client behavior:
 
 ```ts
 async function logout(refreshToken: string) {
-  await fetch(`${API}/v1/auth/logout`, {
+  await fetch(`${API}/v1/logout`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ refresh_token: refreshToken }),
@@ -369,7 +369,7 @@ Logout is idempotent and returns `204` for unknown or already revoked tokens.
 
 ```ts
 async function logoutAll(accessToken: string) {
-  await fetch(`${API}/v1/auth/logout-all`, {
+  await fetch(`${API}/v1/logout-all`, {
     method: "POST",
     headers: { Authorization: `Bearer ${accessToken}` },
   });
@@ -391,7 +391,7 @@ async function updateProfile(
     date_of_birth?: string | null;
   },
 ) {
-  const response = await fetch(`${API}/v1/auth/me`, {
+  const response = await fetch(`${API}/v1/me`, {
     method: "PATCH",
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -414,7 +414,7 @@ admin status are not mutable through this endpoint.
 
 ```ts
 async function deleteAccount(accessToken: string) {
-  const response = await fetch(`${API}/v1/auth/me`, {
+  const response = await fetch(`${API}/v1/me`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${accessToken}` },
   });
@@ -435,7 +435,7 @@ local tokens after a successful `204`. Permanent admin accounts return
 1. The user registers.
 2. The service creates an unverified user and a single-use verification token.
 3. The service sends a link to `EMAIL_VERIFICATION_URL?token=...`.
-4. The frontend extracts `token` and calls `POST /v1/auth/verify-email`.
+4. The frontend extracts `token` and calls `POST /v1/verify-email`.
 5. The service marks the user verified and consumes the token.
 6. The user can log in.
 
@@ -496,10 +496,10 @@ tokens with the `Authorization` header and JSON request bodies.
 Application-level rate limiting is not implemented. Use Cloudflare WAF
 rate-limiting rules for at least:
 
-- `POST /v1/auth/register`
-- `POST /v1/auth/login`
-- `POST /v1/auth/refresh`
-- `POST /v1/auth/verify-email`
+- `POST /v1/register`
+- `POST /v1/login`
+- `POST /v1/refresh`
+- `POST /v1/verify-email`
 
 Recommended dimensions:
 

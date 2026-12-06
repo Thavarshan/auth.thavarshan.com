@@ -1,4 +1,4 @@
-"""Self-service profile update input."""
+"""Request model for partial self-service profile updates."""
 
 from __future__ import annotations
 
@@ -20,7 +20,12 @@ from auth_thavarshan_com.core.validation import (
 
 
 class UpdateProfileRequest(BaseModel):
-    """Self-service profile update input."""
+    """Self-service profile update input for ``PATCH /v1/me``.
+
+    Every field is optional so clients can send partial updates. The model-level
+    validator rejects empty bodies and explicit ``null`` values for fields that
+    cannot be cleared.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -32,27 +37,37 @@ class UpdateProfileRequest(BaseModel):
     @field_validator("first_name", "last_name")
     @classmethod
     def _validate_name(cls, value: str | None) -> str | None:
+        """Normalize a name when the field is present."""
         if value is None:
             return None
+
         return normalize_name(value)
 
     @field_validator("phone")
     @classmethod
     def _validate_phone(cls, value: str | None) -> str | None:
+        """Normalize an international phone number when present."""
         if value is None:
             return None
+
         return normalize_phone(value)
 
     @field_validator("date_of_birth")
     @classmethod
     def _validate_date_of_birth(cls, value: date | None) -> date | None:
+        """Validate the date when the field is present."""
         return validate_date_of_birth(value)
 
     @model_validator(mode="after")
     def _validate_patch(self) -> UpdateProfileRequest:
+        """Require a non-empty patch with no null required fields."""
         if not self.model_fields_set:
             raise ValueError("At least one profile field must be provided")
+
+        # ``date_of_birth`` may be cleared with null, but names and phone
+        # number are required profile fields and cannot be removed.
         for field in ("first_name", "last_name", "phone"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} must not be null")
+
         return self

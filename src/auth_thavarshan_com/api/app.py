@@ -1,4 +1,8 @@
-"""FastAPI application factory."""
+"""Construct the ASGI application from the API's framework adapters.
+
+The factory wires route modules, service providers, middleware, and exception
+handling while keeping application startup in one place.
+"""
 
 from __future__ import annotations
 
@@ -16,9 +20,10 @@ if TYPE_CHECKING:
 
 
 def create_app() -> FastAPI:
-    """Build the ASGI application."""
+    """Build and configure the service's FastAPI application."""
     container = ServiceContainer()
     register_services(container)
+
     kernel = HttpKernel(
         container=container,
         dispatcher=RouteDispatcher(

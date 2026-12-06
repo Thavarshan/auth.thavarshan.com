@@ -1,5 +1,11 @@
 # ruff: noqa: S608
-"""Seed or update a permanent admin account in D1."""
+"""Seed or update a permanent admin account in D1.
+
+The script validates admin details with the same helpers used by the API,
+hashes the password with Argon2id, and applies a single idempotent upsert
+through Wrangler. Run it with ``--local`` for the local D1 database or
+``--remote`` for production.
+"""
 
 from __future__ import annotations
 
@@ -29,13 +35,21 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _required(name: str) -> str:
+    """Read a required environment variable or exit with a clear message."""
     value = os.environ.get(name, "").strip()
+
     if not value:
         raise SystemExit(f"{name} is required")
+
     return value
 
 
 def _sql_string(value: str) -> str:
+    """Quote a value for the generated SQL script.
+
+    This is only used for a local administrative script. Runtime API queries
+    always use bound parameters.
+    """
     return "'" + value.replace("'", "''") + "'"
 
 
@@ -49,6 +63,11 @@ def _build_sql(
     password_hash: str,
     now: str,
 ) -> str:
+    """Build the idempotent admin upsert statement.
+
+    A matching email updates the existing row instead of inserting a duplicate.
+    The original verification timestamp is preserved when one already exists.
+    """
     values = {
         "id": _sql_string(user_id),
         "first_name": _sql_string(first_name),
@@ -58,6 +77,7 @@ def _build_sql(
         "password_hash": _sql_string(password_hash),
         "now": _sql_string(now),
     }
+
     return f"""
 INSERT INTO users (
   id, first_name, last_name, email, phone, password_hash,
@@ -90,12 +110,15 @@ def main() -> None:
     target.add_argument("--remote", action="store_true")
     args = parser.parse_args()
 
+    # Validate the email through Pydantic before using it in the SQL script.
     email = normalize_email(
         str(TypeAdapter(EmailStr).validate_python(_required("ADMIN_EMAIL")))
     )
+
     password = os.environ.get("ADMIN_PASSWORD", "")
     if not password:
         raise SystemExit("ADMIN_PASSWORD is required")
+
     try:
         validate_password_strength(password)
     except ValueError as exc:
@@ -104,6 +127,7 @@ def main() -> None:
             "but this password does not meet the registration policy.",
             file=sys.stderr,
         )
+
     sql = _build_sql(
         user_id=str(uuid.uuid4()),
         first_name=normalize_name(_required("ADMIN_FIRST_NAME")),
@@ -113,14 +137,21 @@ def main() -> None:
         password_hash=hash_password(password),
         now=now_iso(),
     )
+
+    # Wrangler is invoked through ``uv run`` so the same project environment
+    # and lockfile are used as the rest of the tooling.
     uv = shutil.which("uv")
     if uv is None:
         raise SystemExit("uv is not installed or not on PATH")
+
+    # ``d1 execute --file`` needs a real path, so write the generated SQL to a
+    # temporary file and remove it afterwards.
     with tempfile.NamedTemporaryFile(
         "w", suffix=".sql", delete=False, encoding="utf-8"
     ) as handle:
         handle.write(sql)
         sql_path = Path(handle.name)
+
     try:
         subprocess.run(  # noqa: S603
             [
@@ -140,6 +171,7 @@ def main() -> None:
         )
     finally:
         sql_path.unlink(missing_ok=True)
+
     print(f"Seeded admin {email}")
 
 

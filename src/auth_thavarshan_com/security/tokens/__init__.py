@@ -1,4 +1,8 @@
-"""JWT and opaque token support."""
+"""Public exports for JWT, JWKS, signing-key, and opaque-token helpers.
+
+Application services use this package to access the lower-level token
+primitives without depending on individual implementation modules.
+"""
 
 from __future__ import annotations
 

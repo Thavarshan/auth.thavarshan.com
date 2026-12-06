@@ -1,4 +1,8 @@
-"""D1-backed session repository."""
+"""D1 persistence adapter for refresh-session records.
+
+Queries bind all dynamic values, store only token hashes, and use conditional
+updates for rotation and revocation.
+"""
 
 from __future__ import annotations
 
@@ -19,7 +23,7 @@ if TYPE_CHECKING:
 
 
 class D1SessionRepository:
-    """Persist refresh sessions in Cloudflare D1."""
+    """Implement refresh-session persistence using Cloudflare D1."""
 
     def __init__(self, db: Database) -> None:
         self._db = db
@@ -33,7 +37,7 @@ class D1SessionRepository:
         expires_at: str,
         now: str,
     ) -> None:
-        """Insert a session."""
+        """Insert a session, creating a family ID when starting a new family."""
         session_id = str(uuid.uuid4())
         family = family_id or str(uuid.uuid4())
         await execute(
@@ -47,7 +51,7 @@ class D1SessionRepository:
     async def find_by_token_hash(
         self, token_hash: str
     ) -> Mapping[str, Any] | None:
-        """Fetch a session and its user's active flag by token hash."""
+        """Fetch session state and account activity for a stored token hash."""
         return await fetch_one(
             self._db,
             "SELECT s.id, s.user_id, s.family_id, s.expires_at, s.revoked_at, "
@@ -57,7 +61,7 @@ class D1SessionRepository:
         )
 
     async def revoke_family(self, family_id: str, now: str) -> None:
-        """Revoke every active session in a family."""
+        """Revoke every session in a family that is not already revoked."""
         await execute(
             self._db,
             "UPDATE sessions SET revoked_at = ? "
@@ -75,7 +79,11 @@ class D1SessionRepository:
         expires_at: str,
         now: str,
     ) -> bool:
-        """Atomically replace an active session."""
+        """Insert a replacement and revoke the old session in one D1 batch.
+
+        The insertion is conditional on the old session still being active and
+        unexpired; the return value indicates whether exactly one row was added.
+        """
         new_id = str(uuid.uuid4())
         statements = [
             self._db.prepare(
@@ -101,10 +109,11 @@ class D1SessionRepository:
             ).bind(now, new_id, old_session_id),
         ]
         results = await execute_batch(self._db, statements)
+
         return result_changes(results[0]) == 1
 
     async def revoke(self, token_hash: str, now: str) -> None:
-        """Revoke the session identified by a token hash."""
+        """Revoke the active session matching a token hash, if present."""
         await execute(
             self._db,
             "UPDATE sessions SET revoked_at = ? "
@@ -113,7 +122,7 @@ class D1SessionRepository:
         )
 
     async def revoke_all(self, user_id: str, now: str) -> None:
-        """Revoke every active session for a user."""
+        """Revoke every active refresh session belonging to a user."""
         await execute(
             self._db,
             "UPDATE sessions SET revoked_at = ? "

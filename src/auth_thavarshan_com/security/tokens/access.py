@@ -1,4 +1,8 @@
-"""Access-token signing and verification."""
+"""EdDSA access-token signing and local claim verification.
+
+Tokens are short-lived JWTs. Verification selects a configured public key by
+``kid`` and validates the signature, issuer, audience, and required claims.
+"""
 
 from __future__ import annotations
 
@@ -18,7 +22,7 @@ from auth_thavarshan_com.security.tokens.keys import audience, issuer, key_set
 
 
 def sign_access_token(env: Any, user_id: str) -> tuple[str, int]:
-    """Create a short-lived access token for a user."""
+    """Sign a token for ``user_id`` and return its lifetime in seconds."""
     keys = key_set(env)
     now = datetime.now(UTC)
     expires = now + ACCESS_TOKEN_TTL
@@ -36,11 +40,16 @@ def sign_access_token(env: Any, user_id: str) -> tuple[str, int]:
         algorithm=ALGORITHM,
         headers={"kid": keys.signing.kid},
     )
+
     return token, ACCESS_TOKEN_SECONDS
 
 
 def verify_access_token(env: Any, token: str) -> dict[str, Any]:
-    """Verify an access token locally, without any database access."""
+    """Verify a token and return its claims without querying the database.
+
+    Tokens with missing or unknown key identifiers, invalid signatures, or
+    invalid required claims raise ``TokenError``.
+    """
     try:
         header = jwt.get_unverified_header(token)
         kid = header.get("kid")
@@ -63,6 +72,7 @@ def verify_access_token(env: Any, token: str) -> dict[str, Any]:
         )
     except (jwt.PyJWTError, ValueError, TypeError) as exc:
         raise TokenError("Access token is invalid") from exc
+
     subject = payload.get("sub")
     if not isinstance(subject, str) or not subject:
         raise TokenError("Access token subject is invalid")

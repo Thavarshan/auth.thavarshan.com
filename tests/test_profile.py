@@ -25,7 +25,7 @@ async def test_patch_me_updates_profile(
     await verified_user()
     headers = await _headers(login_user, user_payload)
     response = await client.patch(
-        "/v1/auth/me",
+        "/v1/me",
         headers=headers,
         json={
             "first_name": "Ada Augusta",
@@ -54,7 +54,7 @@ async def test_patch_me_normalizes_names_and_phone(
     await verified_user()
     headers = await _headers(login_user, user_payload)
     response = await client.patch(
-        "/v1/auth/me",
+        "/v1/me",
         headers=headers,
         json={
             "first_name": "  Ada   Augusta ",
@@ -79,7 +79,7 @@ async def test_patch_me_only_updates_provided_fields(
     await verified_user()
     headers = await _headers(login_user, user_payload)
     response = await client.patch(
-        "/v1/auth/me",
+        "/v1/me",
         headers=headers,
         json={"phone": "+14155550000"},
     )
@@ -101,7 +101,7 @@ async def test_patch_me_can_clear_date_of_birth(
     await verified_user()
     headers = await _headers(login_user, user_payload)
     response = await client.patch(
-        "/v1/auth/me",
+        "/v1/me",
         headers=headers,
         json={"date_of_birth": None},
     )
@@ -118,7 +118,7 @@ async def test_patch_me_rejects_empty_body(
     """At least one profile field must be provided."""
     await verified_user()
     headers = await _headers(login_user, user_payload)
-    response = await client.patch("/v1/auth/me", headers=headers, json={})
+    response = await client.patch("/v1/me", headers=headers, json={})
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
 
@@ -133,7 +133,7 @@ async def test_patch_me_rejects_null_required_fields(
     await verified_user()
     headers = await _headers(login_user, user_payload)
     response = await client.patch(
-        "/v1/auth/me",
+        "/v1/me",
         headers=headers,
         json={"first_name": None},
     )
@@ -156,7 +156,7 @@ async def test_patch_me_rejects_unknown_fields(
         ("password", "New-Passw0rd!2026"),
     ):
         response = await client.patch(
-            "/v1/auth/me", headers=headers, json={field: value}
+            "/v1/me", headers=headers, json={field: value}
         )
         assert response.status_code == 422, field
 
@@ -171,7 +171,7 @@ async def test_patch_me_rejects_invalid_phone(
     await verified_user()
     headers = await _headers(login_user, user_payload)
     response = await client.patch(
-        "/v1/auth/me", headers=headers, json={"phone": "not-a-phone"}
+        "/v1/me", headers=headers, json={"phone": "not-a-phone"}
     )
     assert response.status_code == 422
 
@@ -186,7 +186,7 @@ async def test_patch_me_rejects_future_date_of_birth(
     await verified_user()
     headers = await _headers(login_user, user_payload)
     response = await client.patch(
-        "/v1/auth/me",
+        "/v1/me",
         headers=headers,
         json={"date_of_birth": "2999-01-01"},
     )
@@ -197,7 +197,7 @@ async def test_patch_me_requires_authentication(
     client: httpx.AsyncClient,
 ) -> None:
     """Profile updates require a bearer token."""
-    response = await client.patch("/v1/auth/me", json={"first_name": "Ada"})
+    response = await client.patch("/v1/me", json={"first_name": "Ada"})
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "missing_token"
 
@@ -214,7 +214,7 @@ async def test_patch_me_rejects_inactive_user(
     headers = await _headers(login_user, user_payload)
     env.DB.connection.execute("UPDATE users SET is_active = 0")
     response = await client.patch(
-        "/v1/auth/me", headers=headers, json={"first_name": "Ada"}
+        "/v1/me", headers=headers, json={"first_name": "Ada"}
     )
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "account_inactive"
@@ -233,17 +233,17 @@ async def test_delete_me_removes_user_and_sessions(
     assert login.status_code == 200, login.text
     tokens = login.json()
     headers = {"Authorization": f"Bearer {tokens['access_token']}"}
-    response = await client.delete("/v1/auth/me", headers=headers)
+    response = await client.delete("/v1/me", headers=headers)
     assert response.status_code == 204
     for table in ("users", "sessions", "email_verification_tokens"):
         row = env.DB.connection.execute(
             f"SELECT COUNT(*) AS count FROM {table}"  # noqa: S608
         ).fetchone()
         assert row["count"] == 0, table
-    me = await client.get("/v1/auth/me", headers=headers)
+    me = await client.get("/v1/me", headers=headers)
     assert me.status_code == 401
     refreshed = await client.post(
-        "/v1/auth/refresh",
+        "/v1/refresh",
         json={"refresh_token": tokens["refresh_token"]},
     )
     assert refreshed.status_code == 401
@@ -260,7 +260,7 @@ async def test_delete_me_protects_admin(
     await verified_user()
     headers = await _headers(login_user, user_payload)
     env.DB.connection.execute("UPDATE users SET is_admin = 1")
-    response = await client.delete("/v1/auth/me", headers=headers)
+    response = await client.delete("/v1/me", headers=headers)
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "admin_protected"
     row = env.DB.connection.execute(
@@ -273,7 +273,7 @@ async def test_delete_me_requires_authentication(
     client: httpx.AsyncClient,
 ) -> None:
     """Account deletion requires a bearer token."""
-    response = await client.delete("/v1/auth/me")
+    response = await client.delete("/v1/me")
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "missing_token"
 
@@ -289,6 +289,6 @@ async def test_delete_me_rejects_inactive_user(
     await verified_user()
     headers = await _headers(login_user, user_payload)
     env.DB.connection.execute("UPDATE users SET is_active = 0")
-    response = await client.delete("/v1/auth/me", headers=headers)
+    response = await client.delete("/v1/me", headers=headers)
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "account_inactive"

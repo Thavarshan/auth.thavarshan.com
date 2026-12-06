@@ -1,4 +1,4 @@
-"""Token constants."""
+"""Algorithm and lifetime settings shared by token operations."""
 
 from __future__ import annotations
 

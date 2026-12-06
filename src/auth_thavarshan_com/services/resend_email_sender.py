@@ -1,4 +1,8 @@
-"""Resend-backed email sender."""
+"""EmailSender adapter backed by the Resend delivery implementation.
+
+This adapter keeps the application service contract independent of transport
+details and passes the request's Worker environment to the delivery module.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +12,7 @@ from auth_thavarshan_com.services import email_delivery
 
 
 class ResendEmailSender:
-    """Send verification emails through Resend."""
+    """Implement the verification-email contract using Resend."""
 
     def __init__(self, env: Any) -> None:
         self._env = env
@@ -16,7 +20,7 @@ class ResendEmailSender:
     async def send_verification_email(
         self, *, to_email: str, token: str
     ) -> bool:
-        """Send a verification email through the Resend adapter."""
+        """Deliver a verification message and report whether it was sent."""
         return await email_delivery.send_verification_email(
             self._env, to_email=to_email, token=token
         )

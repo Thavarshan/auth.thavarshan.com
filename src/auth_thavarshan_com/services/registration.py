@@ -1,4 +1,9 @@
-"""Registration flow."""
+"""Account creation and the initial email-verification workflow.
+
+Registration coordinates user persistence, one-time token storage, and email
+delivery. If token persistence or configured delivery fails, the new user is
+removed so a partially completed registration is not left behind.
+"""
 
 from __future__ import annotations
 
@@ -33,7 +38,11 @@ if TYPE_CHECKING:
 
 
 class RegistrationService:
-    """Create accounts and start email verification."""
+    """Create accounts and start email verification.
+
+    Dependencies are expressed as protocols so the workflow does not depend on
+    a particular database or email provider.
+    """
 
     def __init__(
         self,
@@ -55,10 +64,16 @@ class RegistrationService:
         password: str,
         date_of_birth: str | None,
     ) -> tuple[dict[str, Any], bool]:
-        """Create an unverified user and send a verification email."""
+        """Create an unverified user and send its verification link.
+
+        Returns the public user representation and whether delivery was
+        attempted; development-mode logging may intentionally skip delivery.
+        """
         normalized_email = normalize_email(email)
+
         if await self._users.find_by_email(normalized_email) is not None:
             raise DuplicateEmailError
+
         now_dt = utc_now()
         now = to_iso(now_dt)
         password_hash = hash_password(password)
@@ -76,6 +91,7 @@ class RegistrationService:
             if is_unique_violation(exc):
                 raise DuplicateEmailError from exc
             raise
+
         token = generate_verification_token()
         expires_at = to_iso(add_seconds(now_dt, VERIFICATION_TOKEN_SECONDS))
         try:
@@ -88,6 +104,7 @@ class RegistrationService:
         except Exception:
             await self._users.delete(user_id)
             raise
+
         try:
             sent = await self._email_sender.send_verification_email(
                 to_email=normalized_email, token=token

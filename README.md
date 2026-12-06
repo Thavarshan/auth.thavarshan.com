@@ -255,21 +255,21 @@ Validation errors may include a `fields` object.
 | Method | Path | Auth | Description |
 | --- | --- | --- | --- |
 | `GET` | `/health` | None | Health check. |
-| `POST` | `/v1/auth/register` | None | Create a user and send verification email. |
-| `POST` | `/v1/auth/verify-email` | None | Consume a verification token. |
-| `POST` | `/v1/auth/login` | None | Authenticate and issue tokens. |
-| `POST` | `/v1/auth/refresh` | Refresh token | Rotate a refresh token and issue tokens. |
-| `POST` | `/v1/auth/logout` | Refresh token | Revoke one session. |
-| `POST` | `/v1/auth/logout-all` | Bearer access token | Revoke all sessions for the user. |
-| `GET` | `/v1/auth/me` | Bearer access token | Return the current user profile. |
-| `PATCH` | `/v1/auth/me` | Bearer access token | Update the current user profile. |
-| `DELETE` | `/v1/auth/me` | Bearer access token | Permanently delete the current user account. |
+| `POST` | `/v1/register` | None | Create a user and send verification email. |
+| `POST` | `/v1/verify-email` | None | Consume a verification token. |
+| `POST` | `/v1/login` | None | Authenticate and issue tokens. |
+| `POST` | `/v1/refresh` | Refresh token | Rotate a refresh token and issue tokens. |
+| `POST` | `/v1/logout` | Refresh token | Revoke one session. |
+| `POST` | `/v1/logout-all` | Bearer access token | Revoke all sessions for the user. |
+| `GET` | `/v1/me` | Bearer access token | Return the current user profile. |
+| `PATCH` | `/v1/me` | Bearer access token | Update the current user profile. |
+| `DELETE` | `/v1/me` | Bearer access token | Permanently delete the current user account. |
 | `GET` | `/.well-known/jwks.json` | None | Public JWKS for token verification. |
 
 ### Registration
 
 ```bash
-curl -X POST http://127.0.0.1:8787/v1/auth/register \
+curl -X POST http://127.0.0.1:8787/v1/register \
   -H 'Content-Type: application/json' \
   -d '{
     "first_name": "Ada",
@@ -293,7 +293,7 @@ for v1, so `phone_verified_at` remains `null`.
 ### Login
 
 ```bash
-curl -X POST http://127.0.0.1:8787/v1/auth/login \
+curl -X POST http://127.0.0.1:8787/v1/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"ada@example.com","password":"Str0ng-Passw0rd!2026"}'
 ```
@@ -304,14 +304,14 @@ credentials receive a generic `401` response. Inactive accounts receive `403`.
 ### Authenticated request
 
 ```bash
-curl http://127.0.0.1:8787/v1/auth/me \
+curl http://127.0.0.1:8787/v1/me \
   -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 
 ### Update profile
 
 ```bash
-curl -X PATCH http://127.0.0.1:8787/v1/auth/me \
+curl -X PATCH http://127.0.0.1:8787/v1/me \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{
@@ -329,7 +329,7 @@ admin status cannot be changed here.
 ### Delete account
 
 ```bash
-curl -X DELETE http://127.0.0.1:8787/v1/auth/me \
+curl -X DELETE http://127.0.0.1:8787/v1/me \
   -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 
@@ -339,7 +339,7 @@ Permanent admin accounts return `403 admin_protected` and cannot be deleted.
 ### Refresh
 
 ```bash
-curl -X POST http://127.0.0.1:8787/v1/auth/refresh \
+curl -X POST http://127.0.0.1:8787/v1/refresh \
   -H 'Content-Type: application/json' \
   -d "{\"refresh_token\":\"$REFRESH_TOKEN\"}"
 ```
@@ -352,7 +352,7 @@ refresh tokens.
 ### Logout
 
 ```bash
-curl -X POST http://127.0.0.1:8787/v1/auth/logout \
+curl -X POST http://127.0.0.1:8787/v1/logout \
   -H 'Content-Type: application/json' \
   -d "{\"refresh_token\":\"$REFRESH_TOKEN\"}"
 ```
@@ -360,7 +360,7 @@ curl -X POST http://127.0.0.1:8787/v1/auth/logout \
 ### Logout all sessions
 
 ```bash
-curl -X POST http://127.0.0.1:8787/v1/auth/logout-all \
+curl -X POST http://127.0.0.1:8787/v1/logout-all \
   -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 
@@ -417,10 +417,10 @@ sufficient. This does not prove that the Workers Free plan is sufficient.
 Application-level rate limiting is intentionally not implemented. Use
 Cloudflare WAF rate-limiting rules for at least:
 
-- `POST /v1/auth/register`
-- `POST /v1/auth/login`
-- `POST /v1/auth/refresh`
-- `POST /v1/auth/verify-email`
+- `POST /v1/register`
+- `POST /v1/login`
+- `POST /v1/refresh`
+- `POST /v1/verify-email`
 
 Consider combining IP and account/email-based limits. Do not rely on the
 application for brute-force protection.

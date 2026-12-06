@@ -13,7 +13,7 @@ async def test_register_creates_unverified_user(
     outbox: list[tuple[str, str]],
 ) -> None:
     """A valid registration creates an unverified user and sends email."""
-    response = await client.post("/v1/auth/register", json=user_payload)
+    response = await client.post("/v1/register", json=user_payload)
     assert response.status_code == 201, response.text
     body = response.json()
     assert body["email_verification_sent"] is True
@@ -36,9 +36,9 @@ async def test_register_rejects_duplicate_email(
     client: httpx.AsyncClient, user_payload: dict[str, Any]
 ) -> None:
     """Email uniqueness is enforced by the database."""
-    first = await client.post("/v1/auth/register", json=user_payload)
+    first = await client.post("/v1/register", json=user_payload)
     assert first.status_code == 201
-    second = await client.post("/v1/auth/register", json=user_payload)
+    second = await client.post("/v1/register", json=user_payload)
     assert second.status_code == 409
     assert second.json()["error"]["code"] == "email_in_use"
 
@@ -49,7 +49,7 @@ async def test_register_normalizes_email_and_phone(
     """Email is lowercased and phone is normalized to E.164."""
     user_payload["email"] = "Ada@Example.COM"
     user_payload["phone"] = "+1 (415) 555-2671"
-    response = await client.post("/v1/auth/register", json=user_payload)
+    response = await client.post("/v1/register", json=user_payload)
     assert response.status_code == 201, response.text
     user = response.json()["user"]
     assert user["email"] == "ada@example.com"
@@ -62,7 +62,7 @@ async def test_register_normalizes_names(
     """Names are trimmed and internal whitespace is collapsed."""
     user_payload["first_name"] = "  Ada   Augusta "
     user_payload["last_name"] = " Lovelace  "
-    response = await client.post("/v1/auth/register", json=user_payload)
+    response = await client.post("/v1/register", json=user_payload)
     assert response.status_code == 201, response.text
     user = response.json()["user"]
     assert user["first_name"] == "Ada Augusta"
@@ -74,7 +74,7 @@ async def test_register_allows_omitted_date_of_birth(
 ) -> None:
     """Date of birth is optional."""
     del user_payload["date_of_birth"]
-    response = await client.post("/v1/auth/register", json=user_payload)
+    response = await client.post("/v1/register", json=user_payload)
     assert response.status_code == 201, response.text
     assert response.json()["user"]["date_of_birth"] is None
 
@@ -84,7 +84,7 @@ async def test_register_rejects_invalid_phone(
 ) -> None:
     """Phone numbers must be valid E.164 values."""
     user_payload["phone"] = "not-a-phone"
-    response = await client.post("/v1/auth/register", json=user_payload)
+    response = await client.post("/v1/register", json=user_payload)
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
 
@@ -94,7 +94,7 @@ async def test_register_rejects_phone_without_country_code(
 ) -> None:
     """Phone numbers starting with zero cannot be E.164."""
     user_payload["phone"] = "020 7946 0958"
-    response = await client.post("/v1/auth/register", json=user_payload)
+    response = await client.post("/v1/register", json=user_payload)
     assert response.status_code == 422
 
 
@@ -103,7 +103,7 @@ async def test_register_rejects_weak_password(
 ) -> None:
     """Short and low-complexity passwords are rejected."""
     user_payload["password"] = "short"
-    response = await client.post("/v1/auth/register", json=user_payload)
+    response = await client.post("/v1/register", json=user_payload)
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
 
@@ -113,7 +113,7 @@ async def test_register_rejects_common_password(
 ) -> None:
     """Known common passwords are rejected."""
     user_payload["password"] = "password1234"
-    response = await client.post("/v1/auth/register", json=user_payload)
+    response = await client.post("/v1/register", json=user_payload)
     assert response.status_code == 422
 
 
@@ -122,7 +122,7 @@ async def test_register_rejects_invalid_calendar_date(
 ) -> None:
     """Date of birth must be a real calendar date."""
     user_payload["date_of_birth"] = "1990-02-30"
-    response = await client.post("/v1/auth/register", json=user_payload)
+    response = await client.post("/v1/register", json=user_payload)
     assert response.status_code == 422
 
 
@@ -131,7 +131,7 @@ async def test_register_rejects_future_date_of_birth(
 ) -> None:
     """Date of birth cannot be in the future."""
     user_payload["date_of_birth"] = "2999-01-01"
-    response = await client.post("/v1/auth/register", json=user_payload)
+    response = await client.post("/v1/register", json=user_payload)
     assert response.status_code == 422
 
 
@@ -140,7 +140,7 @@ async def test_register_rejects_empty_name(
 ) -> None:
     """First and last names are required."""
     user_payload["first_name"] = "   "
-    response = await client.post("/v1/auth/register", json=user_payload)
+    response = await client.post("/v1/register", json=user_payload)
     assert response.status_code == 422
 
 
@@ -149,7 +149,7 @@ async def test_validation_errors_do_not_echo_passwords(
 ) -> None:
     """Validation responses never echo submitted secrets."""
     user_payload["password"] = "weak-secret-value"
-    response = await client.post("/v1/auth/register", json=user_payload)
+    response = await client.post("/v1/register", json=user_payload)
     assert response.status_code == 422
     assert "weak-secret-value" not in response.text
 
@@ -168,7 +168,7 @@ async def test_register_rolls_back_when_email_fails(
         raise EmailDeliveryError("provider unavailable")
 
     monkeypatch.setattr(email_delivery, "send_verification_email", fail_send)
-    response = await client.post("/v1/auth/register", json=user_payload)
+    response = await client.post("/v1/register", json=user_payload)
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "email_delivery_failed"
     row = env.DB.connection.execute(

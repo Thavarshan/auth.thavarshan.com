@@ -1,4 +1,8 @@
-"""Self-service profile flows."""
+"""Business rules for reading, updating, and deleting user profiles.
+
+Profile responses are obtained through the public repository projection, and
+mutations are restricted to active non-admin accounts where applicable.
+"""
 
 from __future__ import annotations
 
@@ -24,13 +28,17 @@ if TYPE_CHECKING:
 
 
 class ProfileService:
-    """Read, update, and delete authenticated user profiles."""
+    """Read, update, and delete authenticated user profiles.
+
+    Password, role, activation, and verification state are intentionally
+    outside the mutable profile surface.
+    """
 
     def __init__(self, users: UserRepository) -> None:
         self._users = users
 
     async def get_current_user(self, user_id: str) -> dict[str, Any]:
-        """Load an active user profile."""
+        """Return a public profile or raise when the account is unavailable."""
         user = await self._users.get_public(user_id)
         if user is None:
             raise UserNotFoundError
@@ -43,7 +51,7 @@ class ProfileService:
         user_id: str,
         updates: Mapping[str, str | None],
     ) -> dict[str, Any]:
-        """Update an active user's mutable profile fields."""
+        """Update an active user's allowed fields and return the new profile."""
         await self.get_current_user(user_id)
         user = await self._users.update_profile(user_id, updates, now=now_iso())
         if user is None:
@@ -51,7 +59,7 @@ class ProfileService:
         return dict(user)
 
     async def delete_current_user(self, user_id: str) -> None:
-        """Delete an active user's account unless it is a permanent admin."""
+        """Delete an active user unless admin protections apply."""
         user = await self.get_current_user(user_id)
         if int(user["is_admin"]):
             raise AdminProtectedError

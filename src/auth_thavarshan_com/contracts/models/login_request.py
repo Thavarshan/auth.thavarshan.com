@@ -1,4 +1,4 @@
-"""Login input."""
+"""Request model for email and password login."""
 
 from __future__ import annotations
 
@@ -6,7 +6,11 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
 class LoginRequest(BaseModel):
-    """Login input."""
+    """Login input accepted by ``POST /v1/login``.
+
+    Unknown fields are rejected so clients notice typos instead of silently
+    sending unused data.
+    """
 
     model_config = ConfigDict(extra="forbid")
 

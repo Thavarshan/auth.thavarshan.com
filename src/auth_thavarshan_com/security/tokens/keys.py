@@ -1,4 +1,8 @@
-"""Ed25519 key loading and key-set construction."""
+"""Ed25519 key parsing, configuration, and verification-key management.
+
+The active private key is paired with its public key, and additional public
+keys remain available so tokens signed before a rotation can still be checked.
+"""
 
 from __future__ import annotations
 
@@ -24,7 +28,11 @@ from auth_thavarshan_com.security.tokens.encoding import b64url, decode_b64
 
 
 def load_private_key(encoded: str) -> Ed25519PrivateKey:
-    """Load a raw or PEM Ed25519 private key."""
+    """Load an Ed25519 private key from a raw seed or PEM encoding.
+
+    Raw seeds are base64-encoded 32-byte values; any other key type or length
+    raises ``ValueError``.
+    """
     text = encoded.strip()
     raw = (
         text.encode("utf-8")
@@ -45,7 +53,7 @@ def load_private_key(encoded: str) -> Ed25519PrivateKey:
 
 
 def load_public_key(encoded: str) -> Ed25519PublicKey:
-    """Load a raw or PEM Ed25519 public key."""
+    """Load an Ed25519 public key from raw base64 or PEM configuration."""
     text = encoded.strip()
     raw = (
         text.encode("utf-8")
@@ -64,7 +72,7 @@ def load_public_key(encoded: str) -> Ed25519PublicKey:
 
 
 def public_raw(public_key: Ed25519PublicKey) -> bytes:
-    """Return the raw public bytes of an Ed25519 key."""
+    """Serialize a public key to the 32-byte raw representation."""
     return public_key.public_bytes(
         serialization.Encoding.Raw,
         serialization.PublicFormat.Raw,
@@ -72,18 +80,18 @@ def public_raw(public_key: Ed25519PublicKey) -> bytes:
 
 
 def derive_kid(public_key: Ed25519PublicKey) -> str:
-    """Derive a stable key identifier from a public key."""
+    """Derive a stable, compact identifier from the public-key digest."""
     digest = hashlib.sha256(public_raw(public_key)).digest()
     return b64url(digest[:16])
 
 
 def issuer(env: Any) -> str:
-    """Return the configured token issuer."""
+    """Return the configured issuer, falling back to the service default."""
     return env_value(env, "AUTH_ISSUER", DEFAULT_ISSUER) or DEFAULT_ISSUER
 
 
 def audience(env: Any) -> str:
-    """Return the configured token audience."""
+    """Return the configured audience, falling back to the service default."""
     return env_value(env, "AUTH_AUDIENCE", DEFAULT_AUDIENCE) or DEFAULT_AUDIENCE
 
 
@@ -93,7 +101,11 @@ def build_key_set(
     kid_override: str | None,
     additional_public_keys: str | None,
 ) -> KeySet:
-    """Load and cache a signing key set from configuration values."""
+    """Load and cache the signing key and additional verification keys.
+
+    The cache key consists only of configuration strings, allowing the same
+    parsed cryptographic objects to be reused for identical environments.
+    """
     if not private_secret:
         raise RuntimeError("JWT_PRIVATE_KEY is not configured")
     private_key = load_private_key(private_secret)
@@ -114,11 +126,12 @@ def build_key_set(
                     "JWT_ADDITIONAL_PUBLIC_KEYS values must be strings"
                 )
             public_keys[extra_kid] = load_public_key(encoded)
+
     return KeySet(signing=signing, public_keys=public_keys)
 
 
 def key_set(env: Any) -> KeySet:
-    """Return the cached key set for the current environment."""
+    """Read key-related values from ``env`` and resolve their cached key set."""
     private_secret = env_value(env, "JWT_PRIVATE_KEY", "") or ""
     kid_override = env_value(env, "JWT_ACTIVE_KID")
     additional = env_value(env, "JWT_ADDITIONAL_PUBLIC_KEYS")

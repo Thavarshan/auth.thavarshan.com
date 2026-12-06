@@ -1,4 +1,8 @@
-"""D1-backed user repository."""
+"""D1 persistence adapter for user accounts and public profiles.
+
+Authentication lookups include credential fields, while profile lookups use a
+fixed public projection that excludes password hashes.
+"""
 
 from __future__ import annotations
 
@@ -25,13 +29,13 @@ UPDATEABLE_PROFILE_FIELDS = frozenset(
 
 
 class D1UserRepository:
-    """Persist users in Cloudflare D1."""
+    """Implement user persistence and profile queries using Cloudflare D1."""
 
     def __init__(self, db: Database) -> None:
         self._db = db
 
     async def find_by_email(self, email: str) -> Mapping[str, Any] | None:
-        """Fetch a user by normalized email, including authentication fields."""
+        """Fetch a normalized-email match, including its password hash."""
         return await fetch_one(
             self._db,
             "SELECT id, first_name, last_name, email, phone, password_hash, "
@@ -42,7 +46,7 @@ class D1UserRepository:
         )
 
     async def get_public(self, user_id: str) -> Mapping[str, Any] | None:
-        """Fetch the public profile of a user."""
+        """Fetch only the fields safe for public profile responses."""
         return await fetch_one(
             self._db,
             f"SELECT {PUBLIC_USER_COLUMNS} FROM users WHERE id = ?",  # noqa: S608
@@ -60,7 +64,7 @@ class D1UserRepository:
         date_of_birth: str | None,
         now: str,
     ) -> str:
-        """Insert a new user and return its identifier."""
+        """Insert an active user and return its generated UUID."""
         user_id = str(uuid.uuid4())
         await execute(
             self._db,
@@ -88,7 +92,11 @@ class D1UserRepository:
         *,
         now: str,
     ) -> Mapping[str, Any] | None:
-        """Update mutable profile fields and return the public profile."""
+        """Update allowlisted fields and return the resulting public profile.
+
+        Unknown fields fail closed; an empty update simply returns the current
+        profile without issuing an UPDATE statement.
+        """
         unknown = set(updates) - UPDATEABLE_PROFILE_FIELDS
         if unknown:
             raise ValueError("Unsupported profile field")
@@ -98,6 +106,7 @@ class D1UserRepository:
         assignments = ", ".join(f"{field} = ?" for field in fields)
         params: list[str | None] = [updates[field] for field in fields]
         params.extend((now, user_id))
+
         await execute(
             self._db,
             f"UPDATE users SET {assignments}, updated_at = ? WHERE id = ?",  # noqa: S608
@@ -106,7 +115,7 @@ class D1UserRepository:
         return await self.get_public(user_id)
 
     async def record_login(self, user_id: str, now: str) -> None:
-        """Record a successful login timestamp."""
+        """Set the last-login and updated timestamps after authentication."""
         await execute(
             self._db,
             "UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?",
@@ -114,5 +123,5 @@ class D1UserRepository:
         )
 
     async def delete(self, user_id: str) -> None:
-        """Delete a user and cascading authentication records."""
+        """Delete a user; database constraints handle dependent records."""
         await execute(self._db, "DELETE FROM users WHERE id = ?", (user_id,))

@@ -1,4 +1,4 @@
-"""Email verification input."""
+"""Request model for consuming an email verification token."""
 
 from __future__ import annotations
 
@@ -6,7 +6,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class VerifyEmailRequest(BaseModel):
-    """Email verification input."""
+    """Email verification input for ``POST /v1/verify-email``.
+
+    The raw token is sent once and hashed before lookup. Length bounds reject
+    malformed payloads before they reach the repository.
+    """
 
     model_config = ConfigDict(extra="forbid")
 

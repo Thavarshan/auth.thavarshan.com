@@ -1,4 +1,8 @@
-"""Self-service profile routes."""
+"""Authenticated routes for reading and managing the current user's profile.
+
+The bearer-token dependency supplies the user identifier; services enforce
+account state and admin protections before mutations are persisted.
+"""
 
 from __future__ import annotations
 
@@ -19,11 +23,11 @@ from auth_thavarshan_com.contracts.models import (
 router = APIRouter()
 
 
-@router.get("/v1/auth/me", response_model=UserResponse)
+@router.get("/v1/me", response_model=UserResponse)
 async def me(
     user_id: CurrentUser, profile_service: ProfileServiceDep
 ) -> UserResponse:
-    """Return the authenticated user's public profile."""
+    """Return the authenticated user's public, non-secret profile fields."""
     try:
         user = await profile_service.get_current_user(user_id)
     except UserNotFoundError as exc:
@@ -35,13 +39,13 @@ async def me(
     return UserResponse(**user)
 
 
-@router.patch("/v1/auth/me", response_model=UserResponse)
+@router.patch("/v1/me", response_model=UserResponse)
 async def update_me(
     body: UpdateProfileRequest,
     user_id: CurrentUser,
     profile_service: ProfileServiceDep,
 ) -> UserResponse:
-    """Update the authenticated user's mutable profile fields."""
+    """Update only profile fields explicitly present in the request body."""
     updates: dict[str, str | None] = {}
     if "first_name" in body.model_fields_set:
         updates["first_name"] = body.first_name
@@ -66,7 +70,7 @@ async def update_me(
     return UserResponse(**user)
 
 
-@router.delete("/v1/auth/me", status_code=204)
+@router.delete("/v1/me", status_code=204)
 async def delete_me(
     user_id: CurrentUser, profile_service: ProfileServiceDep
 ) -> Response:
