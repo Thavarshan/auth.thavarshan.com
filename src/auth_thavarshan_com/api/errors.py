@@ -45,7 +45,7 @@ class ErrorHandler:
         )
 
     async def handle_api_error(
-        self, request: Request, exc: ApiError
+        self, _request: Request, exc: ApiError
     ) -> JSONResponse:
         """Render a safe, consistent API error."""
         return JSONResponse(
@@ -54,7 +54,7 @@ class ErrorHandler:
         )
 
     async def handle_validation_error(
-        self, request: Request, exc: RequestValidationError
+        self, _request: Request, exc: RequestValidationError
     ) -> JSONResponse:
         """Render sanitized request validation errors."""
         fields: list[dict[str, str]] = []
