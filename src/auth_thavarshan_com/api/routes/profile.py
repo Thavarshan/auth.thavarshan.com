@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Response
 
-from auth_thavarshan_com.api.dependencies import CurrentUser, UserRepositoryDep
+from auth_thavarshan_com.api.dependencies import CurrentUser, ProfileServiceDep
 from auth_thavarshan_com.contracts.errors import (
     AdminProtectedError,
     InactiveAccountError,
@@ -15,16 +15,17 @@ from auth_thavarshan_com.contracts.models import (
     UpdateProfileRequest,
     UserResponse,
 )
-from auth_thavarshan_com.services import profile
 
 router = APIRouter()
 
 
 @router.get("/v1/auth/me", response_model=UserResponse)
-async def me(user_id: CurrentUser, users: UserRepositoryDep) -> UserResponse:
+async def me(
+    user_id: CurrentUser, profile_service: ProfileServiceDep
+) -> UserResponse:
     """Return the authenticated user's public profile."""
     try:
-        user = await profile.get_current_user(users, user_id)
+        user = await profile_service.get_current_user(user_id)
     except UserNotFoundError as exc:
         raise ApiError(
             401, "invalid_token", "Invalid or expired access token"
@@ -38,7 +39,7 @@ async def me(user_id: CurrentUser, users: UserRepositoryDep) -> UserResponse:
 async def update_me(
     body: UpdateProfileRequest,
     user_id: CurrentUser,
-    users: UserRepositoryDep,
+    profile_service: ProfileServiceDep,
 ) -> UserResponse:
     """Update the authenticated user's mutable profile fields."""
     updates: dict[str, str | None] = {}
@@ -55,7 +56,7 @@ async def update_me(
             else None
         )
     try:
-        user = await profile.update_current_user(users, user_id, updates)
+        user = await profile_service.update_current_user(user_id, updates)
     except UserNotFoundError as exc:
         raise ApiError(
             401, "invalid_token", "Invalid or expired access token"
@@ -66,10 +67,12 @@ async def update_me(
 
 
 @router.delete("/v1/auth/me", status_code=204)
-async def delete_me(user_id: CurrentUser, users: UserRepositoryDep) -> Response:
+async def delete_me(
+    user_id: CurrentUser, profile_service: ProfileServiceDep
+) -> Response:
     """Permanently delete the authenticated user's account."""
     try:
-        await profile.delete_current_user(users, user_id)
+        await profile_service.delete_current_user(user_id)
     except UserNotFoundError as exc:
         raise ApiError(
             401, "invalid_token", "Invalid or expired access token"

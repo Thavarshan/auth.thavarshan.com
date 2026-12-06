@@ -2,29 +2,33 @@
 
 from __future__ import annotations
 
-from fastapi import FastAPI
+from typing import TYPE_CHECKING
 
-from auth_thavarshan_com.api.errors import register_exception_handlers
-from auth_thavarshan_com.api.middleware import security_middleware
+from auth_thavarshan_com.api.container import ServiceContainer
+from auth_thavarshan_com.api.dispatcher import RouteDispatcher
+from auth_thavarshan_com.api.errors import ErrorHandler
+from auth_thavarshan_com.api.kernel import HttpKernel
+from auth_thavarshan_com.api.providers import register_services
 from auth_thavarshan_com.api.routes import auth, health, jwks, profile
+
+if TYPE_CHECKING:
+    from fastapi import FastAPI
 
 
 def create_app() -> FastAPI:
     """Build the ASGI application."""
-    app = FastAPI(
+    container = ServiceContainer()
+    register_services(container)
+    kernel = HttpKernel(
+        container=container,
+        dispatcher=RouteDispatcher(
+            (health.router, auth.router, profile.router, jwks.router)
+        ),
+        error_handler=ErrorHandler(),
         title="auth.thavarshan.com",
         version="1.1.1",
-        docs_url=None,
-        redoc_url=None,
-        openapi_url=None,
     )
-    app.middleware("http")(security_middleware)
-    register_exception_handlers(app)
-    app.include_router(health.router)
-    app.include_router(auth.router)
-    app.include_router(profile.router)
-    app.include_router(jwks.router)
-    return app
+    return kernel.boot()
 
 
 app = create_app()

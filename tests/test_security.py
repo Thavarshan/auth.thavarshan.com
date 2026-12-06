@@ -399,7 +399,9 @@ async def test_registration_rolls_back_when_token_insert_fails(
     from auth_thavarshan_com.repositories.d1_verification_repository import (
         D1VerificationRepository,
     )
-    from auth_thavarshan_com.services import registration
+    from auth_thavarshan_com.services.registration import (
+        RegistrationService,
+    )
     from auth_thavarshan_com.services.resend_email_sender import (
         ResendEmailSender,
     )
@@ -413,10 +415,11 @@ async def test_registration_rolls_back_when_token_insert_fails(
 
     monkeypatch.setattr(verification_repo, "execute", failing_execute)
     with pytest.raises(RuntimeError):
-        await registration.register_user(
+        await RegistrationService(
             D1UserRepository(env.DB),
             D1VerificationRepository(env.DB),
             ResendEmailSender(env),
+        ).register(
             first_name="Ada",
             last_name="Lovelace",
             email="ada@example.com",
@@ -474,7 +477,7 @@ async def test_refresh_detects_atomic_race(
     from auth_thavarshan_com.repositories.d1_session_repository import (
         D1SessionRepository,
     )
-    from auth_thavarshan_com.services import sessions
+    from auth_thavarshan_com.services.sessions import SessionService
     from conftest import LocalResult
 
     async def fake_fetch(
@@ -501,8 +504,8 @@ async def test_refresh_detects_atomic_race(
     monkeypatch.setattr(session_repo, "execute_batch", fake_batch)
     monkeypatch.setattr(D1SessionRepository, "revoke_family", fake_revoke)
     with pytest.raises(RefreshTokenReuseError):
-        await sessions.rotate_refresh_token(
-            D1SessionRepository(env.DB), "x" * 32
+        await SessionService(D1SessionRepository(env.DB)).rotate_refresh_token(
+            "x" * 32
         )
     assert revoked == ["family"]
 
@@ -520,7 +523,9 @@ async def test_verify_email_detects_atomic_race(
     from auth_thavarshan_com.repositories.d1_verification_repository import (
         D1VerificationRepository,
     )
-    from auth_thavarshan_com.services import verification
+    from auth_thavarshan_com.services.verification import (
+        VerificationService,
+    )
     from conftest import LocalResult
 
     async def fake_fetch(
@@ -539,6 +544,6 @@ async def test_verify_email_detects_atomic_race(
     monkeypatch.setattr(verification_repo, "fetch_one", fake_fetch)
     monkeypatch.setattr(verification_repo, "execute_batch", fake_batch)
     with pytest.raises(InvalidVerificationTokenError):
-        await verification.verify_email(
-            D1VerificationRepository(env.DB), "x" * 32
-        )
+        await VerificationService(
+            D1VerificationRepository(env.DB)
+        ).verify_email("x" * 32)

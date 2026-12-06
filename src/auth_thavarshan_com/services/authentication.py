@@ -18,37 +18,39 @@ from auth_thavarshan_com.core.passwords import (
     verify_password,
 )
 from auth_thavarshan_com.core.time import to_iso, utc_now
-from auth_thavarshan_com.services.sessions import start_session
 
 if TYPE_CHECKING:
-    from auth_thavarshan_com.contracts.protocols.session_repository import (
-        SessionRepository,
-    )
     from auth_thavarshan_com.contracts.protocols.user_repository import (
         UserRepository,
     )
+    from auth_thavarshan_com.services.sessions import SessionService
 
 
-async def authenticate(
-    users: UserRepository,
-    sessions: SessionRepository,
-    *,
-    email: str,
-    password: str,
-) -> tuple[dict[str, Any], str]:
-    """Verify credentials and open a new session."""
-    user = await users.find_by_email(email)
-    if user is None:
-        verify_password(password, DUMMY_PASSWORD_HASH)
-        raise InvalidCredentialsError
-    if not verify_password(password, user["password_hash"]):
-        raise InvalidCredentialsError
-    if not int(user["is_active"]):
-        raise InactiveAccountError
-    if user["email_verified_at"] is None:
-        raise EmailNotVerifiedError
-    user_id = str(user["id"])
-    now_dt = utc_now()
-    await users.record_login(user_id, to_iso(now_dt))
-    refresh_token = await start_session(sessions, user_id, now_dt=now_dt)
-    return dict(user), refresh_token
+class AuthenticationService:
+    """Verify credentials and open refresh sessions."""
+
+    def __init__(self, users: UserRepository, sessions: SessionService) -> None:
+        self._users = users
+        self._sessions = sessions
+
+    async def authenticate(
+        self, *, email: str, password: str
+    ) -> tuple[dict[str, Any], str]:
+        """Verify credentials and open a new session."""
+        user = await self._users.find_by_email(email)
+        if user is None:
+            verify_password(password, DUMMY_PASSWORD_HASH)
+            raise InvalidCredentialsError
+        if not verify_password(password, user["password_hash"]):
+            raise InvalidCredentialsError
+        if not int(user["is_active"]):
+            raise InactiveAccountError
+        if user["email_verified_at"] is None:
+            raise EmailNotVerifiedError
+        user_id = str(user["id"])
+        now_dt = utc_now()
+        await self._users.record_login(user_id, to_iso(now_dt))
+        refresh_token = await self._sessions.start_session(
+            user_id, now_dt=now_dt
+        )
+        return dict(user), refresh_token

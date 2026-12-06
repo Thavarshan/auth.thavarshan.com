@@ -23,39 +23,41 @@ if TYPE_CHECKING:
     )
 
 
-async def get_current_user(
-    users: UserRepository, user_id: str
-) -> dict[str, Any]:
-    """Load an active user profile."""
-    user = await users.get_public(user_id)
-    if user is None:
-        raise UserNotFoundError
-    if not int(user["is_active"]):
-        raise InactiveAccountError
-    return dict(user)
+class ProfileService:
+    """Read, update, and delete authenticated user profiles."""
 
+    def __init__(self, users: UserRepository) -> None:
+        self._users = users
 
-async def update_current_user(
-    users: UserRepository,
-    user_id: str,
-    updates: Mapping[str, str | None],
-) -> dict[str, Any]:
-    """Update an active user's mutable profile fields."""
-    await get_current_user(users, user_id)
-    user = await users.update_profile(user_id, updates, now=now_iso())
-    if user is None:
-        raise UserNotFoundError
-    return dict(user)
+    async def get_current_user(self, user_id: str) -> dict[str, Any]:
+        """Load an active user profile."""
+        user = await self._users.get_public(user_id)
+        if user is None:
+            raise UserNotFoundError
+        if not int(user["is_active"]):
+            raise InactiveAccountError
+        return dict(user)
 
+    async def update_current_user(
+        self,
+        user_id: str,
+        updates: Mapping[str, str | None],
+    ) -> dict[str, Any]:
+        """Update an active user's mutable profile fields."""
+        await self.get_current_user(user_id)
+        user = await self._users.update_profile(user_id, updates, now=now_iso())
+        if user is None:
+            raise UserNotFoundError
+        return dict(user)
 
-async def delete_current_user(users: UserRepository, user_id: str) -> None:
-    """Delete an active user's account unless it is a permanent admin."""
-    user = await get_current_user(users, user_id)
-    if int(user["is_admin"]):
-        raise AdminProtectedError
-    try:
-        await users.delete(user_id)
-    except Exception as exc:
-        if "Cannot delete" in str(exc):
-            raise AdminProtectedError from exc
-        raise
+    async def delete_current_user(self, user_id: str) -> None:
+        """Delete an active user's account unless it is a permanent admin."""
+        user = await self.get_current_user(user_id)
+        if int(user["is_admin"]):
+            raise AdminProtectedError
+        try:
+            await self._users.delete(user_id)
+        except Exception as exc:
+            if "Cannot delete" in str(exc):
+                raise AdminProtectedError from exc
+            raise

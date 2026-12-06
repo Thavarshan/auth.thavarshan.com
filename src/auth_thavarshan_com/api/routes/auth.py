@@ -5,12 +5,12 @@ from __future__ import annotations
 from fastapi import APIRouter, Response
 
 from auth_thavarshan_com.api.dependencies import (
+    AccessTokenServiceDep,
+    AuthenticationServiceDep,
     CurrentUser,
-    EmailSenderDep,
-    EnvDep,
-    SessionRepositoryDep,
-    UserRepositoryDep,
-    VerificationRepositoryDep,
+    RegistrationServiceDep,
+    SessionServiceDep,
+    VerificationServiceDep,
 )
 from auth_thavarshan_com.contracts.errors import (
     DuplicateEmailError,
@@ -35,13 +35,6 @@ from auth_thavarshan_com.contracts.models import (
     VerifyEmailRequest,
 )
 from auth_thavarshan_com.core.validation import normalize_email
-from auth_thavarshan_com.security.tokens.access import sign_access_token
-from auth_thavarshan_com.services import (
-    authentication,
-    registration,
-    sessions,
-    verification,
-)
 
 router = APIRouter()
 
@@ -53,16 +46,11 @@ router = APIRouter()
 )
 async def register(
     body: RegisterRequest,
-    users: UserRepositoryDep,
-    verifications: VerificationRepositoryDep,
-    email_sender: EmailSenderDep,
+    registration_service: RegistrationServiceDep,
 ) -> RegisterResponse:
     """Register an unverified account and send a verification email."""
     try:
-        user, sent = await registration.register_user(
-            users,
-            verifications,
-            email_sender,
+        user, sent = await registration_service.register(
             first_name=body.first_name,
             last_name=body.last_name,
             email=normalize_email(str(body.email)),
@@ -94,11 +82,11 @@ async def register(
 @router.post("/v1/auth/verify-email", response_model=MessageResponse)
 async def verify_email_endpoint(
     body: VerifyEmailRequest,
-    verifications: VerificationRepositoryDep,
+    verification_service: VerificationServiceDep,
 ) -> MessageResponse:
     """Consume an email verification token."""
     try:
-        await verification.verify_email(verifications, body.token)
+        await verification_service.verify_email(body.token)
     except InvalidVerificationTokenError as exc:
         raise ApiError(
             400,
@@ -111,15 +99,12 @@ async def verify_email_endpoint(
 @router.post("/v1/auth/login", response_model=TokenResponse)
 async def login(
     body: LoginRequest,
-    users: UserRepositoryDep,
-    session_store: SessionRepositoryDep,
-    env: EnvDep,
+    authentication_service: AuthenticationServiceDep,
+    token_service: AccessTokenServiceDep,
 ) -> TokenResponse:
     """Authenticate a user and issue a token pair."""
     try:
-        user, refresh_token = await authentication.authenticate(
-            users,
-            session_store,
+        user, refresh_token = await authentication_service.authenticate(
             email=str(body.email),
             password=body.password,
         )
@@ -133,7 +118,7 @@ async def login(
         raise ApiError(
             403, "email_not_verified", "Email address is not verified"
         ) from exc
-    access_token, expires_in = sign_access_token(env, str(user["id"]))
+    access_token, expires_in = token_service.sign(str(user["id"]))
     return TokenResponse(
         access_token=access_token,
         refresh_token=refresh_token,
@@ -144,19 +129,19 @@ async def login(
 @router.post("/v1/auth/refresh", response_model=TokenResponse)
 async def refresh(
     body: RefreshRequest,
-    session_store: SessionRepositoryDep,
-    env: EnvDep,
+    session_service: SessionServiceDep,
+    token_service: AccessTokenServiceDep,
 ) -> TokenResponse:
     """Rotate a refresh token and issue a fresh token pair."""
     try:
-        user_id, refresh_token = await sessions.rotate_refresh_token(
-            session_store, body.refresh_token
+        user_id, refresh_token = await session_service.rotate_refresh_token(
+            body.refresh_token
         )
     except (InvalidRefreshTokenError, RefreshTokenReuseError) as exc:
         raise ApiError(
             401, "invalid_refresh_token", "Invalid refresh token"
         ) from exc
-    access_token, expires_in = sign_access_token(env, user_id)
+    access_token, expires_in = token_service.sign(user_id)
     return TokenResponse(
         access_token=access_token,
         refresh_token=refresh_token,
@@ -166,17 +151,17 @@ async def refresh(
 
 @router.post("/v1/auth/logout", status_code=204)
 async def logout(
-    body: LogoutRequest, session_store: SessionRepositoryDep
+    body: LogoutRequest, session_service: SessionServiceDep
 ) -> Response:
     """Revoke the session associated with a refresh token."""
-    await sessions.revoke_session(session_store, body.refresh_token)
+    await session_service.revoke_session(body.refresh_token)
     return Response(status_code=204)
 
 
 @router.post("/v1/auth/logout-all", status_code=204)
 async def logout_all(
-    user_id: CurrentUser, session_store: SessionRepositoryDep
+    user_id: CurrentUser, session_service: SessionServiceDep
 ) -> Response:
     """Revoke every active session for the authenticated user."""
-    await sessions.revoke_all_sessions(session_store, user_id)
+    await session_service.revoke_all_sessions(user_id)
     return Response(status_code=204)

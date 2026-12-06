@@ -190,7 +190,9 @@ async def test_register_maps_unique_constraint_race(
     from auth_thavarshan_com.repositories.d1_verification_repository import (
         D1VerificationRepository,
     )
-    from auth_thavarshan_com.services import registration
+    from auth_thavarshan_com.services.registration import (
+        RegistrationService,
+    )
     from auth_thavarshan_com.services.resend_email_sender import (
         ResendEmailSender,
     )
@@ -204,10 +206,11 @@ async def test_register_maps_unique_constraint_race(
     monkeypatch.setattr(D1UserRepository, "find_by_email", no_user)
     monkeypatch.setattr(D1UserRepository, "create", conflict)
     with pytest.raises(DuplicateEmailError):
-        await registration.register_user(
+        await RegistrationService(
             D1UserRepository(env.DB),
             D1VerificationRepository(env.DB),
             ResendEmailSender(env),
+        ).register(
             first_name=user_payload["first_name"],
             last_name=user_payload["last_name"],
             email=user_payload["email"],
@@ -229,7 +232,9 @@ async def test_register_detects_missing_user_after_insert(
     from auth_thavarshan_com.repositories.d1_verification_repository import (
         D1VerificationRepository,
     )
-    from auth_thavarshan_com.services import registration
+    from auth_thavarshan_com.services.registration import (
+        RegistrationService,
+    )
     from auth_thavarshan_com.services.resend_email_sender import (
         ResendEmailSender,
     )
@@ -239,10 +244,11 @@ async def test_register_detects_missing_user_after_insert(
 
     monkeypatch.setattr(D1UserRepository, "get_public", missing)
     with pytest.raises(RuntimeError):
-        await registration.register_user(
+        await RegistrationService(
             D1UserRepository(env.DB),
             D1VerificationRepository(env.DB),
             ResendEmailSender(env),
+        ).register(
             first_name=user_payload["first_name"],
             last_name=user_payload["last_name"],
             email=user_payload["email"],

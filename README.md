@@ -57,9 +57,13 @@ email protocols, and D1 access uses parameterized prepared statements.
 │   └── auth_thavarshan_com/
 │       ├── api/
 │       │   ├── app.py
+│       │   ├── container.py
 │       │   ├── dependencies.py
+│       │   ├── dispatcher.py
 │       │   ├── errors.py
+│       │   ├── kernel.py
 │       │   ├── middleware.py
+│       │   ├── providers.py
 │       │   └── routes/
 │       ├── contracts/
 │       │   ├── errors/
@@ -83,6 +87,13 @@ email protocols, and D1 access uses parameterized prepared statements.
 bundles sibling Python files as flat top-level modules, so the entrypoint
 registers a package alias before importing the application. This keeps package
 imports working in both the Worker and CPython.
+
+`api/kernel.py` bootstraps the application, wraps each request with request-id
+logging, resolves request-scoped services from `api/container.py`, and delegates
+routing to `api/dispatcher.py`. Application services, repositories, and email
+delivery are registered in `api/providers.py`; routes receive resolved services
+through FastAPI dependencies. All exceptions are rendered by the centralized
+`ErrorHandler` in `api/errors.py`.
 
 ## Local setup
 

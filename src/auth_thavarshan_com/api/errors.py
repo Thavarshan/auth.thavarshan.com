@@ -1,4 +1,4 @@
-"""API error payloads and exception handlers."""
+"""API error payloads and centralized exception handling."""
 
 from __future__ import annotations
 
@@ -14,8 +14,6 @@ if TYPE_CHECKING:
     from fastapi import FastAPI, Request
     from starlette.types import HTTPExceptionHandler
 
-logger = logging.getLogger(__name__)
-
 
 def error_payload(
     code: str, message: str, fields: list[dict[str, str]] | None = None
@@ -27,57 +25,72 @@ def error_payload(
     return {"error": error}
 
 
-async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
-    """Render a safe, consistent API error."""
-    return JSONResponse(
-        status_code=exc.status_code,
-        content=error_payload(exc.code, exc.message),
-    )
+class ErrorHandler:
+    """Render every exception through one stable error pipeline."""
 
+    def __init__(self, logger: logging.Logger | None = None) -> None:
+        self._logger = logger or logging.getLogger(__name__)
 
-async def validation_error_handler(
-    request: Request, exc: RequestValidationError
-) -> JSONResponse:
-    """Render sanitized request validation errors."""
-    fields: list[dict[str, str]] = []
-    for error in exc.errors()[:20]:
-        location = [
-            str(part) for part in error.get("loc", ()) if part != "body"
-        ]
-        fields.append(
-            {
-                "field": ".".join(location) or "body",
-                "message": str(error.get("msg", "Invalid value")),
-            }
+    def register(self, app: FastAPI) -> None:
+        """Register all exception handlers on the application."""
+        app.add_exception_handler(
+            ApiError, cast("HTTPExceptionHandler", self.handle_api_error)
         )
-    return JSONResponse(
-        status_code=422,
-        content=error_payload(
-            "validation_error", "Request validation failed", fields
-        ),
-    )
+        app.add_exception_handler(
+            RequestValidationError,
+            cast("HTTPExceptionHandler", self.handle_validation_error),
+        )
+        app.add_exception_handler(
+            Exception, cast("HTTPExceptionHandler", self.handle_unhandled_error)
+        )
 
+    async def handle_api_error(
+        self, request: Request, exc: ApiError
+    ) -> JSONResponse:
+        """Render a safe, consistent API error."""
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=error_payload(exc.code, exc.message),
+        )
 
-async def unhandled_error_handler(
-    request: Request, exc: Exception
-) -> JSONResponse:
-    """Render a generic error without leaking internals."""
-    logger.error("Unhandled error: %s", type(exc).__name__)
-    return JSONResponse(
-        status_code=500,
-        content=error_payload("internal_error", "Internal server error"),
-    )
+    async def handle_validation_error(
+        self, request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        """Render sanitized request validation errors."""
+        fields: list[dict[str, str]] = []
+        for error in exc.errors()[:20]:
+            location = [
+                str(part) for part in error.get("loc", ()) if part != "body"
+            ]
+            fields.append(
+                {
+                    "field": ".".join(location) or "body",
+                    "message": str(error.get("msg", "Invalid value")),
+                }
+            )
+        return JSONResponse(
+            status_code=422,
+            content=error_payload(
+                "validation_error", "Request validation failed", fields
+            ),
+        )
 
-
-def register_exception_handlers(app: FastAPI) -> None:
-    """Register the application's exception handlers."""
-    app.add_exception_handler(
-        ApiError, cast("HTTPExceptionHandler", api_error_handler)
-    )
-    app.add_exception_handler(
-        RequestValidationError,
-        cast("HTTPExceptionHandler", validation_error_handler),
-    )
-    app.add_exception_handler(
-        Exception, cast("HTTPExceptionHandler", unhandled_error_handler)
-    )
+    async def handle_unhandled_error(
+        self, request: Request, exc: Exception
+    ) -> JSONResponse:
+        """Log the failure and return a generic error response."""
+        request_id = getattr(request.state, "request_id", "-")
+        self._logger.error(
+            "Unhandled API error: %s",
+            type(exc).__name__,
+            extra={
+                "request_id": request_id,
+                "method": request.method,
+                "path": request.url.path,
+            },
+            exc_info=exc,
+        )
+        return JSONResponse(
+            status_code=500,
+            content=error_payload("internal_error", "Internal server error"),
+        )

@@ -7,27 +7,15 @@ from typing import Annotated, Any, cast
 
 from fastapi import Depends, Request
 
+from auth_thavarshan_com.api.container import ServiceContainer
 from auth_thavarshan_com.contracts.errors.api_error import ApiError
 from auth_thavarshan_com.contracts.errors.token_error import TokenError
-from auth_thavarshan_com.contracts.protocols.email_sender import EmailSender
-from auth_thavarshan_com.contracts.protocols.session_repository import (
-    SessionRepository,
-)
-from auth_thavarshan_com.contracts.protocols.user_repository import (
-    UserRepository,
-)
-from auth_thavarshan_com.contracts.protocols.verification_repository import (
-    VerificationRepository,
-)
-from auth_thavarshan_com.repositories.d1_session_repository import (
-    D1SessionRepository,
-)
-from auth_thavarshan_com.repositories.d1_user_repository import D1UserRepository
-from auth_thavarshan_com.repositories.d1_verification_repository import (
-    D1VerificationRepository,
-)
-from auth_thavarshan_com.security.tokens.access import verify_access_token
-from auth_thavarshan_com.services.resend_email_sender import ResendEmailSender
+from auth_thavarshan_com.services.access_tokens import AccessTokenService
+from auth_thavarshan_com.services.authentication import AuthenticationService
+from auth_thavarshan_com.services.profile import ProfileService
+from auth_thavarshan_com.services.registration import RegistrationService
+from auth_thavarshan_com.services.sessions import SessionService
+from auth_thavarshan_com.services.verification import VerificationService
 
 
 def get_env(request: Request) -> Any:
@@ -50,24 +38,60 @@ def get_db(request: Request) -> Any:
     return db
 
 
-def get_user_repository(request: Request) -> UserRepository:
-    """Build the user repository for this request."""
-    return D1UserRepository(get_db(request))
+def get_container(request: Request) -> ServiceContainer:
+    """Return the service container for this request."""
+    container = request.scope.get("container")
+    if not isinstance(container, ServiceContainer):
+        raise RuntimeError("Service container is unavailable")
+    return container
 
 
-def get_session_repository(request: Request) -> SessionRepository:
-    """Build the session repository for this request."""
-    return D1SessionRepository(get_db(request))
+def get_access_token_service(request: Request) -> AccessTokenService:
+    """Resolve the access-token service for this request."""
+    return cast(
+        "AccessTokenService",
+        get_container(request).resolve(AccessTokenService, request),
+    )
 
 
-def get_verification_repository(request: Request) -> VerificationRepository:
-    """Build the verification repository for this request."""
-    return D1VerificationRepository(get_db(request))
+def get_session_service(request: Request) -> SessionService:
+    """Resolve the session service for this request."""
+    return cast(
+        "SessionService",
+        get_container(request).resolve(SessionService, request),
+    )
 
 
-def get_email_sender(request: Request) -> EmailSender:
-    """Build the email sender for this request."""
-    return ResendEmailSender(get_env(request))
+def get_authentication_service(request: Request) -> AuthenticationService:
+    """Resolve the authentication service for this request."""
+    return cast(
+        "AuthenticationService",
+        get_container(request).resolve(AuthenticationService, request),
+    )
+
+
+def get_registration_service(request: Request) -> RegistrationService:
+    """Resolve the registration service for this request."""
+    return cast(
+        "RegistrationService",
+        get_container(request).resolve(RegistrationService, request),
+    )
+
+
+def get_verification_service(request: Request) -> VerificationService:
+    """Resolve the verification service for this request."""
+    return cast(
+        "VerificationService",
+        get_container(request).resolve(VerificationService, request),
+    )
+
+
+def get_profile_service(request: Request) -> ProfileService:
+    """Resolve the profile service for this request."""
+    return cast(
+        "ProfileService",
+        get_container(request).resolve(ProfileService, request),
+    )
 
 
 async def current_user_id(request: Request) -> str:
@@ -78,7 +102,7 @@ async def current_user_id(request: Request) -> str:
     if scheme.lower() != "bearer" or not token:
         raise ApiError(401, "missing_token", "Authentication required")
     try:
-        payload = verify_access_token(get_env(request), token)
+        payload = get_access_token_service(request).verify(token)
     except TokenError as exc:
         raise ApiError(
             401, "invalid_token", "Invalid or expired access token"
@@ -87,12 +111,17 @@ async def current_user_id(request: Request) -> str:
 
 
 CurrentUser = Annotated[str, Depends(current_user_id)]
-EnvDep = Annotated[Any, Depends(get_env)]
-UserRepositoryDep = Annotated[UserRepository, Depends(get_user_repository)]
-SessionRepositoryDep = Annotated[
-    SessionRepository, Depends(get_session_repository)
+AccessTokenServiceDep = Annotated[
+    AccessTokenService, Depends(get_access_token_service)
 ]
-VerificationRepositoryDep = Annotated[
-    VerificationRepository, Depends(get_verification_repository)
+SessionServiceDep = Annotated[SessionService, Depends(get_session_service)]
+AuthenticationServiceDep = Annotated[
+    AuthenticationService, Depends(get_authentication_service)
 ]
-EmailSenderDep = Annotated[EmailSender, Depends(get_email_sender)]
+RegistrationServiceDep = Annotated[
+    RegistrationService, Depends(get_registration_service)
+]
+VerificationServiceDep = Annotated[
+    VerificationService, Depends(get_verification_service)
+]
+ProfileServiceDep = Annotated[ProfileService, Depends(get_profile_service)]

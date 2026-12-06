@@ -25,8 +25,6 @@ from auth_thavarshan_com.security.tokens.opaque import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from auth_thavarshan_com.contracts.protocols import (
         EmailSender,
         UserRepository,
@@ -34,63 +32,70 @@ if TYPE_CHECKING:
     )
 
 
-async def register_user(
-    users: UserRepository,
-    verifications: VerificationRepository,
-    email_sender: EmailSender,
-    *,
-    first_name: str,
-    last_name: str,
-    email: str,
-    phone: str,
-    password: str,
-    date_of_birth: str | None,
-) -> tuple[dict[str, Any], bool]:
-    """Create an unverified user and send an email verification message."""
-    normalized_email = normalize_email(email)
-    if await users.find_by_email(normalized_email) is not None:
-        raise DuplicateEmailError
-    now_dt = utc_now()
-    now = to_iso(now_dt)
-    password_hash = hash_password(password)
-    try:
-        user_id = await users.create(
-            first_name=first_name,
-            last_name=last_name,
-            email=normalized_email,
-            phone=phone,
-            password_hash=password_hash,
-            date_of_birth=date_of_birth,
-            now=now,
-        )
-    except Exception as exc:
-        if is_unique_violation(exc):
-            raise DuplicateEmailError from exc
-        raise
-    token = generate_verification_token()
-    expires_at = to_iso(add_seconds(now_dt, VERIFICATION_TOKEN_SECONDS))
-    try:
-        await verifications.create(
-            user_id=user_id,
-            token_hash=hash_token(token),
-            expires_at=expires_at,
-            now=now,
-        )
-    except Exception:
-        await users.delete(user_id)
-        raise
-    try:
-        sent = await email_sender.send_verification_email(
-            to_email=normalized_email, token=token
-        )
-    except EmailDeliveryError:
-        await users.delete(user_id)
-        raise
-    user = await users.get_public(user_id)
-    if user is None:
-        raise RuntimeError("User disappeared after creation")
-    return _as_dict(user), sent
+class RegistrationService:
+    """Create accounts and start email verification."""
 
+    def __init__(
+        self,
+        users: UserRepository,
+        verifications: VerificationRepository,
+        email_sender: EmailSender,
+    ) -> None:
+        self._users = users
+        self._verifications = verifications
+        self._email_sender = email_sender
 
-def _as_dict(user: Mapping[str, Any]) -> dict[str, Any]:
-    return dict(user)
+    async def register(
+        self,
+        *,
+        first_name: str,
+        last_name: str,
+        email: str,
+        phone: str,
+        password: str,
+        date_of_birth: str | None,
+    ) -> tuple[dict[str, Any], bool]:
+        """Create an unverified user and send a verification email."""
+        normalized_email = normalize_email(email)
+        if await self._users.find_by_email(normalized_email) is not None:
+            raise DuplicateEmailError
+        now_dt = utc_now()
+        now = to_iso(now_dt)
+        password_hash = hash_password(password)
+        try:
+            user_id = await self._users.create(
+                first_name=first_name,
+                last_name=last_name,
+                email=normalized_email,
+                phone=phone,
+                password_hash=password_hash,
+                date_of_birth=date_of_birth,
+                now=now,
+            )
+        except Exception as exc:
+            if is_unique_violation(exc):
+                raise DuplicateEmailError from exc
+            raise
+        token = generate_verification_token()
+        expires_at = to_iso(add_seconds(now_dt, VERIFICATION_TOKEN_SECONDS))
+        try:
+            await self._verifications.create(
+                user_id=user_id,
+                token_hash=hash_token(token),
+                expires_at=expires_at,
+                now=now,
+            )
+        except Exception:
+            await self._users.delete(user_id)
+            raise
+        try:
+            sent = await self._email_sender.send_verification_email(
+                to_email=normalized_email, token=token
+            )
+        except EmailDeliveryError:
+            await self._users.delete(user_id)
+            raise
+        user = await self._users.get_public(user_id)
+        if user is None:
+            raise RuntimeError("User disappeared after creation")
+        return dict(user), sent
