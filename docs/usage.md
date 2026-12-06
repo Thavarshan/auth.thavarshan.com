@@ -575,7 +575,8 @@ Set this `production` environment variable:
 - `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account that owns the Worker and D1
   database. This is an identifier, not a secret.
 
-On every push to `main`, the workflow:
+On every push to `main`, or when manually dispatched from the Actions tab for
+`main`, the workflow:
 
 1. Runs all CI checks.
 2. Fails the `ci-gate` job if any check fails.

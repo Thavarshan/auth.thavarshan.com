@@ -426,7 +426,8 @@ login, `/me`, JWKS, and refresh flows against the local D1 database.
 
 The workflow then runs a `ci-gate` job that succeeds only when both jobs pass.
 On pushes to `main`, a `deploy-check` job verifies the Cloudflare API token
-before the `deploy` job runs. Pull requests never deploy.
+before the `deploy` job runs. You can also run the workflow manually from the
+Actions tab with the `main` branch selected. Pull requests never deploy.
 
 The deploy job targets the `production` GitHub Environment, applies remote D1
 migrations, deploys with `pywrangler deploy`, verifies `/health`, and records a
