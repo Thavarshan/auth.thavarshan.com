@@ -9,7 +9,14 @@ from typing import Annotated, Any, Literal
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from auth_thavarshan_com.auth import (
     DuplicateEmailError,
@@ -32,6 +39,7 @@ from auth_thavarshan_com.database import (
     env_value,
     get_db,
     get_env,
+    now_iso,
 )
 from auth_thavarshan_com.passwords import validate_password_strength
 from auth_thavarshan_com.tokens import (
@@ -41,10 +49,12 @@ from auth_thavarshan_com.tokens import (
     verify_access_token,
 )
 from auth_thavarshan_com.users import (
+    delete_user,
     get_public_user,
     normalize_email,
     normalize_name,
     normalize_phone,
+    update_user_profile,
     validate_date_of_birth,
 )
 
@@ -100,6 +110,45 @@ class RegisterRequest(BaseModel):
     @classmethod
     def _validate_date_of_birth(cls, value: date | None) -> date | None:
         return validate_date_of_birth(value)
+
+
+class UpdateProfileRequest(BaseModel):
+    """Self-service profile update input."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    first_name: str | None = Field(default=None, min_length=1, max_length=100)
+    last_name: str | None = Field(default=None, min_length=1, max_length=100)
+    phone: str | None = Field(default=None, min_length=1, max_length=32)
+    date_of_birth: date | None = None
+
+    @field_validator("first_name", "last_name")
+    @classmethod
+    def _validate_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return normalize_name(value)
+
+    @field_validator("phone")
+    @classmethod
+    def _validate_phone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return normalize_phone(value)
+
+    @field_validator("date_of_birth")
+    @classmethod
+    def _validate_date_of_birth(cls, value: date | None) -> date | None:
+        return validate_date_of_birth(value)
+
+    @model_validator(mode="after")
+    def _validate_patch(self) -> UpdateProfileRequest:
+        if not self.model_fields_set:
+            raise ValueError("At least one profile field must be provided")
+        for field in ("first_name", "last_name", "phone"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} must not be null")
+        return self
 
 
 class LoginRequest(BaseModel):
@@ -213,7 +262,9 @@ def _apply_cors(response: Response, origin: str) -> None:
     headers["Access-Control-Allow-Origin"] = origin
     headers["Vary"] = "Origin"
     headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
-    headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    headers["Access-Control-Allow-Methods"] = (
+        "GET, POST, PATCH, DELETE, OPTIONS"
+    )
     headers["Access-Control-Max-Age"] = "600"
 
 
@@ -328,6 +379,16 @@ async def current_user_id(request: Request) -> str:
 
 
 CurrentUser = Annotated[str, Depends(current_user_id)]
+
+
+async def _load_active_user(request: Request, user_id: str) -> dict[str, Any]:
+    """Load the authenticated user and reject missing or inactive accounts."""
+    user = await get_public_user(get_db(request), user_id)
+    if user is None:
+        raise ApiError(401, "invalid_token", "Invalid or expired access token")
+    if not int(user["is_active"]):
+        raise ApiError(403, "account_inactive", "Account is inactive")
+    return user
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -456,12 +517,56 @@ async def logout_all(request: Request, user_id: CurrentUser) -> Response:
 @app.get("/v1/auth/me", response_model=UserResponse)
 async def me(request: Request, user_id: CurrentUser) -> UserResponse:
     """Return the authenticated user's public profile."""
-    user = await get_public_user(get_db(request), user_id)
+    user = await _load_active_user(request, user_id)
+    return UserResponse(**user)
+
+
+@app.patch("/v1/auth/me", response_model=UserResponse)
+async def update_me(
+    request: Request,
+    body: UpdateProfileRequest,
+    user_id: CurrentUser,
+) -> UserResponse:
+    """Update the authenticated user's mutable profile fields."""
+    await _load_active_user(request, user_id)
+    updates: dict[str, str | None] = {}
+    if "first_name" in body.model_fields_set:
+        updates["first_name"] = body.first_name
+    if "last_name" in body.model_fields_set:
+        updates["last_name"] = body.last_name
+    if "phone" in body.model_fields_set:
+        updates["phone"] = body.phone
+    if "date_of_birth" in body.model_fields_set:
+        updates["date_of_birth"] = (
+            body.date_of_birth.isoformat()
+            if body.date_of_birth is not None
+            else None
+        )
+    user = await update_user_profile(
+        get_db(request), user_id, updates, now=now_iso()
+    )
     if user is None:
         raise ApiError(401, "invalid_token", "Invalid or expired access token")
-    if not int(user["is_active"]):
-        raise ApiError(403, "account_inactive", "Account is inactive")
     return UserResponse(**user)
+
+
+@app.delete("/v1/auth/me", status_code=204)
+async def delete_me(request: Request, user_id: CurrentUser) -> Response:
+    """Permanently delete the authenticated user's account."""
+    user = await _load_active_user(request, user_id)
+    if int(user["is_admin"]):
+        raise ApiError(
+            403, "admin_protected", "Admin accounts cannot be deleted"
+        )
+    try:
+        await delete_user(get_db(request), user_id)
+    except Exception as exc:
+        if "Cannot delete" in str(exc):
+            raise ApiError(
+                403, "admin_protected", "Admin accounts cannot be deleted"
+            ) from exc
+        raise
+    return Response(status_code=204)
 
 
 @app.get("/.well-known/jwks.json")

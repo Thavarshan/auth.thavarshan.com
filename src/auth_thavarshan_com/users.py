@@ -5,14 +5,21 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import date
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from auth_thavarshan_com.database import execute, fetch_one
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 PUBLIC_USER_COLUMNS = (
     "id, first_name, last_name, email, phone, date_of_birth, is_active, "
     "is_admin, email_verified_at, phone_verified_at, last_login_at, "
     "created_at, updated_at"
+)
+
+UPDATEABLE_PROFILE_FIELDS = frozenset(
+    {"first_name", "last_name", "phone", "date_of_birth"}
 )
 
 _PHONE_PATTERN = re.compile(r"^\+?[0-9 ()\-\.]+$")
@@ -116,6 +123,31 @@ async def create_user(
         ),
     )
     return user_id
+
+
+async def update_user_profile(
+    db: Any,
+    user_id: str,
+    updates: Mapping[str, str | None],
+    *,
+    now: str,
+) -> dict[str, Any] | None:
+    """Update mutable profile fields and return the public profile."""
+    unknown = set(updates) - UPDATEABLE_PROFILE_FIELDS
+    if unknown:
+        raise ValueError("Unsupported profile field")
+    if not updates:
+        return await get_public_user(db, user_id)
+    fields = sorted(updates)
+    assignments = ", ".join(f"{field} = ?" for field in fields)
+    params: list[str | None] = [updates[field] for field in fields]
+    params.extend((now, user_id))
+    await execute(
+        db,
+        f"UPDATE users SET {assignments}, updated_at = ? WHERE id = ?",  # noqa: S608
+        params,
+    )
+    return await get_public_user(db, user_id)
 
 
 async def record_login(db: Any, user_id: str, now: str) -> None:

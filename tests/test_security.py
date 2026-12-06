@@ -68,6 +68,9 @@ async def test_cors_allows_configured_origin(
         == "https://app.example.com"
     )
     assert "Authorization" in response.headers["access-control-allow-headers"]
+    methods = response.headers["access-control-allow-methods"]
+    assert "PATCH" in methods
+    assert "DELETE" in methods
 
 
 async def test_cors_rejects_unconfigured_origin(

@@ -25,6 +25,8 @@ the [Usage Guide](usage.md) are the API contract.
 - [Logout](#logout)
 - [Logout all sessions](#logout-all-sessions)
 - [Current user](#current-user)
+- [Update current user](#update-current-user)
+- [Delete current user](#delete-current-user)
 - [JWKS](#jwks)
 - [Data models](#data-models)
 - [Validation rules](#validation-rules)
@@ -123,6 +125,7 @@ Validation errors include a `fields` array:
 | `invalid_credentials` | `401` | Email or password is incorrect. |
 | `email_not_verified` | `403` | The account exists but the email is not verified. |
 | `account_inactive` | `403` | The account is deactivated. |
+| `admin_protected` | `403` | Permanent admin accounts cannot be deleted. |
 | `invalid_refresh_token` | `401` | Refresh token is invalid, expired, revoked, reused, or belongs to an inactive user. |
 | `missing_token` | `401` | The `Authorization` header is missing or empty. |
 | `invalid_token` | `401` | The access token is invalid or expired. |
@@ -134,10 +137,10 @@ Validation errors include a `fields` array:
 | --- | --- |
 | `200 OK` | Successful read or token operation. |
 | `201 Created` | Registration succeeded. |
-| `204 No Content` | Logout succeeded. |
+| `204 No Content` | Logout or account deletion succeeded. |
 | `400 Bad Request` | Invalid verification token. |
 | `401 Unauthorized` | Authentication or refresh failure. |
-| `403 Forbidden` | Email not verified or account inactive. |
+| `403 Forbidden` | Email not verified, account inactive, or admin protected. |
 | `409 Conflict` | Duplicate email. |
 | `413 Payload Too Large` | Body exceeds the limit. |
 | `422 Unprocessable Entity` | Validation failure. |
@@ -156,6 +159,8 @@ Validation errors include a `fields` array:
 | `POST` | `/v1/auth/logout` | Refresh token in body | `204` |
 | `POST` | `/v1/auth/logout-all` | Bearer access token | `204` |
 | `GET` | `/v1/auth/me` | Bearer access token | `200` |
+| `PATCH` | `/v1/auth/me` | Bearer access token | `200` |
+| `DELETE` | `/v1/auth/me` | Bearer access token | `204` |
 | `GET` | `/.well-known/jwks.json` | None | `200` |
 
 ## Health
@@ -529,6 +534,95 @@ curl https://auth.thavarshan.com/v1/auth/me \
 - This endpoint queries D1 to load the current profile and active status.
 - The response never includes the password hash.
 
+## Update current user
+
+### `PATCH /v1/auth/me`
+
+Update mutable fields on the authenticated user's profile.
+
+**Authentication:** Bearer access token.
+
+**Request body:**
+
+At least one field must be provided. Unknown fields are rejected.
+
+| Field | Type | Required | Rules |
+| --- | --- | --- | --- |
+| `first_name` | string | No | 1–100 characters after whitespace normalization; no control characters; cannot be null. |
+| `last_name` | string | No | 1–100 characters after whitespace normalization; no control characters; cannot be null. |
+| `phone` | string | No | 1–32 input characters; normalized to `+digits`; 8–15 digits; must not start with `0`; cannot be null. |
+| `date_of_birth` | string or null | No | `YYYY-MM-DD`; not in the future; year 1900 or later. Send `null` to clear it. |
+
+**Example request:**
+
+```bash
+curl -X PATCH https://auth.thavarshan.com/v1/auth/me \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "first_name": "Ada Augusta",
+    "phone": "+14155559999",
+    "date_of_birth": "1991-02-03"
+  }'
+```
+
+**Success:** `200 OK`
+
+Returns the updated `UserResponse`.
+
+**Errors:**
+
+| Status | Code | Cause |
+| --- | --- | --- |
+| `401` | `missing_token` | Missing or empty `Authorization` header. |
+| `401` | `invalid_token` | Invalid or expired access token, or user no longer exists. |
+| `403` | `account_inactive` | User is deactivated. |
+| `413` | `payload_too_large` | Body exceeds 16 KiB. |
+| `422` | `validation_error` | Empty body, invalid fields, or unknown fields. |
+
+**Notes:**
+
+- Only `first_name`, `last_name`, `phone`, and `date_of_birth` are mutable.
+- Email, password, `is_active`, and `is_admin` cannot be changed here.
+- An empty JSON object is rejected.
+- Existing access and refresh tokens remain valid after a profile update.
+
+## Delete current user
+
+### `DELETE /v1/auth/me`
+
+Permanently delete the authenticated user's account.
+
+**Authentication:** Bearer access token.
+
+**Request body:** none.
+
+**Example request:**
+
+```bash
+curl -X DELETE https://auth.thavarshan.com/v1/auth/me \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+**Success:** `204 No Content`
+
+**Errors:**
+
+| Status | Code | Cause |
+| --- | --- | --- |
+| `401` | `missing_token` | Missing or empty `Authorization` header. |
+| `401` | `invalid_token` | Invalid or expired access token, or user no longer exists. |
+| `403` | `account_inactive` | User is deactivated. |
+| `403` | `admin_protected` | Permanent admin accounts cannot be deleted. |
+
+**Notes:**
+
+- Deletion is permanent and cascades to sessions and email verification tokens.
+- Access tokens remain cryptographically valid until expiry, but requests that
+  load the user fail because the account no longer exists.
+- Admin accounts are protected by both the API and database triggers.
+- Clients should clear local tokens after a successful deletion.
+
 ## JWKS
 
 ### `GET /.well-known/jwks.json`
@@ -592,6 +686,17 @@ Cache-Control: public, max-age=300
 Admin accounts are protected by database triggers from deletion, deactivation,
 and demotion. The admin flag is exposed in profile responses but is not included
 in JWT claims.
+
+### `UpdateProfileRequest`
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `first_name` | string or absent | New normalized first name. |
+| `last_name` | string or absent | New normalized last name. |
+| `phone` | string or absent | New normalized E.164 phone number. |
+| `date_of_birth` | string, null, or absent | New `YYYY-MM-DD` value, or `null` to clear. |
+
+At least one field must be present.
 
 ### `RegisterResponse`
 
@@ -729,7 +834,7 @@ For allowed origins:
 - `Access-Control-Allow-Origin` is set to the request origin.
 - `Vary: Origin` is set.
 - Allowed headers: `Authorization, Content-Type`.
-- Allowed methods: `GET, POST, OPTIONS`.
+- Allowed methods: `GET, POST, PATCH, DELETE, OPTIONS`.
 - Preflight cache: 600 seconds.
 
 Preflight requests return `204`. Disallowed origins do not receive CORS
@@ -761,7 +866,8 @@ The following are not part of the v1 API:
 - SMS or phone verification.
 - MFA/TOTP.
 - OAuth or social login.
-- Account deletion or profile updates.
+- Email address changes.
+- Password changes.
 - Admin or user-management endpoints.
 - Pagination or bulk listing.
 - Idempotency keys.

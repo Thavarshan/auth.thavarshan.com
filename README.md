@@ -4,8 +4,8 @@ Private authentication and identity service for `auth.thavarshan.com`.
 
 The service is a Python 3.13 FastAPI application deployed as a Cloudflare
 Python Worker. It uses Cloudflare D1 for persistence, Ed25519-signed JWTs,
-Argon2id password hashing, rotating refresh tokens, and email verification
-through Resend.
+Argon2id password hashing, rotating refresh tokens, email verification through
+Resend, and self-service profile management.
 
 ## Documentation
 
@@ -237,6 +237,8 @@ Validation errors may include a `fields` object.
 | `POST` | `/v1/auth/logout` | Refresh token | Revoke one session. |
 | `POST` | `/v1/auth/logout-all` | Bearer access token | Revoke all sessions for the user. |
 | `GET` | `/v1/auth/me` | Bearer access token | Return the current user profile. |
+| `PATCH` | `/v1/auth/me` | Bearer access token | Update the current user profile. |
+| `DELETE` | `/v1/auth/me` | Bearer access token | Permanently delete the current user account. |
 | `GET` | `/.well-known/jwks.json` | None | Public JWKS for token verification. |
 
 ### Registration
@@ -280,6 +282,34 @@ credentials receive a generic `401` response. Inactive accounts receive `403`.
 curl http://127.0.0.1:8787/v1/auth/me \
   -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
+
+### Update profile
+
+```bash
+curl -X PATCH http://127.0.0.1:8787/v1/auth/me \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "first_name": "Ada Augusta",
+    "last_name": "King",
+    "phone": "+14155559999",
+    "date_of_birth": "1991-02-03"
+  }'
+```
+
+Only `first_name`, `last_name`, `phone`, and `date_of_birth` are mutable.
+Send `"date_of_birth": null` to clear it. Email, password, active status, and
+admin status cannot be changed here.
+
+### Delete account
+
+```bash
+curl -X DELETE http://127.0.0.1:8787/v1/auth/me \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Deletion is permanent and cascades to sessions and verification tokens.
+Permanent admin accounts return `403 admin_protected` and cannot be deleted.
 
 ### Refresh
 

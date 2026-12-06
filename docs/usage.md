@@ -37,6 +37,7 @@ Python Worker. It provides:
 - Ed25519-signed JWT access tokens.
 - Rotating opaque refresh tokens.
 - Session logout and logout-all.
+- Self-service profile updates and account deletion.
 - Public JWKS for local token verification.
 - D1 persistence with direct prepared statements.
 
@@ -374,6 +375,57 @@ async function logoutAll(accessToken: string) {
 This revokes refresh sessions. Existing access tokens remain valid until they
 expire.
 
+### Profile update
+
+```ts
+async function updateProfile(
+  accessToken: string,
+  updates: {
+    first_name?: string;
+    last_name?: string;
+    phone?: string;
+    date_of_birth?: string | null;
+  },
+) {
+  const response = await fetch(`${API}/v1/auth/me`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(updates),
+  });
+
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error?.code ?? "update_failed");
+  return body;
+}
+```
+
+Only `first_name`, `last_name`, `phone`, and `date_of_birth` are mutable.
+Send `date_of_birth: null` to clear it. Email, password, active status, and
+admin status are not mutable through this endpoint.
+
+### Delete account
+
+```ts
+async function deleteAccount(accessToken: string) {
+  const response = await fetch(`${API}/v1/auth/me`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+
+  if (!response.ok) {
+    const body = await response.json();
+    throw new Error(body.error?.code ?? "delete_failed");
+  }
+}
+```
+
+Deletion is permanent and cascades to sessions and verification tokens. Clear
+local tokens after a successful `204`. Permanent admin accounts return
+`403 admin_protected` and cannot be deleted.
+
 ## Email verification
 
 1. The user registers.
@@ -428,8 +480,9 @@ CORS_ALLOW_ORIGINS=https://app.thavarshan.com,https://admin.thavarshan.com
 ```
 
 Do not use `*` for production browser clients. Preflight requests return `204`.
-Allowed origins receive `Access-Control-Allow-Origin`, allowed headers,
-allowed methods, and a 10-minute preflight cache.
+Allowed origins receive `Access-Control-Allow-Origin`, allowed headers
+(`Authorization, Content-Type`), allowed methods
+(`GET, POST, PATCH, DELETE, OPTIONS`), and a 10-minute preflight cache.
 
 The API does not use cookies or `Access-Control-Allow-Credentials`. Send
 tokens with the `Authorization` header and JSON request bodies.
@@ -680,7 +733,8 @@ The following are intentionally out of scope for v1:
 - SMS or phone verification.
 - MFA/TOTP.
 - OAuth or social login.
-- Account deletion or self-service profile updates.
+- Email address changes.
+- Password changes.
 - Admin/user-management API.
 - Application-level rate limiting.
 - Access-token revocation before expiry.
