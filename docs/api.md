@@ -117,31 +117,32 @@ Validation errors include a `fields` array:
 
 | Code                           | HTTP status | Meaning                                                                             |
 | ------------------------------ | ----------- | ----------------------------------------------------------------------------------- |
-| `validation_error`           | `422`     | Request body, query, or path validation failed.                                     |
-| `payload_too_large`          | `413`     | Request body exceeds 16 KiB.                                                        |
-| `email_in_use`               | `409`     | An account with this email already exists.                                          |
-| `email_delivery_failed`      | `503`     | Verification email could not be sent.                                               |
-| `invalid_verification_token` | `400`     | Verification token is invalid, expired, or already used.                            |
-| `invalid_credentials`        | `401`     | Email or password is incorrect.                                                     |
-| `email_not_verified`         | `403`     | The account exists but the email is not verified.                                   |
-| `account_inactive`           | `403`     | The account is deactivated.                                                         |
-| `admin_protected`            | `403`     | Permanent admin accounts cannot be deleted.                                         |
-| `invalid_refresh_token`      | `401`     | Refresh token is invalid, expired, revoked, reused, or belongs to an inactive user. |
-| `missing_token`              | `401`     | The `Authorization` header is missing or empty.                                   |
-| `invalid_token`              | `401`     | The access token is invalid or expired.                                             |
-| `internal_error`             | `500`     | Unexpected server error. Internals are not exposed.                                 |
+| `validation_error`             | `422`       | Request body, query, or path validation failed.                                     |
+| `payload_too_large`            | `413`       | Request body exceeds 16 KiB.                                                        |
+| `email_in_use`                 | `409`       | An account with this email already exists.                                          |
+| `username_in_use`              | `409`       | The requested username is already taken by another account.                         |
+| `email_delivery_failed`        | `503`       | Verification email could not be sent.                                               |
+| `invalid_verification_token`   | `400`       | Verification token is invalid, expired, or already used.                            |
+| `invalid_credentials`          | `401`       | Email or password is incorrect.                                                     |
+| `email_not_verified`           | `403`       | The account exists but the email is not verified.                                   |
+| `account_inactive`             | `403`       | The account is deactivated.                                                         |
+| `admin_protected`              | `403`       | Permanent admin accounts cannot be deleted.                                         |
+| `invalid_refresh_token`        | `401`       | Refresh token is invalid, expired, revoked, reused, or belongs to an inactive user. |
+| `missing_token`                | `401`       | The `Authorization` header is missing or empty.                                     |
+| `invalid_token`                | `401`       | The access token is invalid or expired.                                             |
+| `internal_error`               | `500`       | Unexpected server error. Internals are not exposed.                                 |
 
 ### Status codes
 
-| Status                        | Usage                                                     |
-| ----------------------------- | --------------------------------------------------------- |
+| Status                      | Usage                                                     |
+| --------------------------- | --------------------------------------------------------- |
 | `200 OK`                    | Successful read or token operation.                       |
 | `201 Created`               | Registration succeeded.                                   |
 | `204 No Content`            | Logout or account deletion succeeded.                     |
 | `400 Bad Request`           | Invalid verification token.                               |
 | `401 Unauthorized`          | Authentication or refresh failure.                        |
 | `403 Forbidden`             | Email not verified, account inactive, or admin protected. |
-| `409 Conflict`              | Duplicate email.                                          |
+| `409 Conflict`              | Duplicate email or username.                              |
 | `413 Payload Too Large`     | Body exceeds the limit.                                   |
 | `422 Unprocessable Entity`  | Validation failure.                                       |
 | `500 Internal Server Error` | Unexpected failure.                                       |
@@ -232,6 +233,7 @@ curl -X POST https://auth.thavarshan.com/v1/register \
     "id": "2e4902a9-e68e-4035-ab6f-6de966a6d7b1",
     "first_name": "Ada",
     "last_name": "Lovelace",
+    "username": "ada-lovelace",
     "email": "ada@example.com",
     "phone": "+14155552671",
     "date_of_birth": "1990-01-02",
@@ -264,6 +266,10 @@ curl -X POST https://auth.thavarshan.com/v1/register \
   is logged instead of sent.
 - Phone numbers are stored but not verified. `phone_verified_at` remains
   `null`.
+- A unique `username` is generated from the name (slug of first and last
+  name, with a `-2`, `-3`, ... suffix on collision) and returned in the
+  user profile. It is not accepted at registration; change it with
+  `PATCH /v1/me`.
 - There is no resend-verification endpoint in v1.
 
 ## Verify email
@@ -508,6 +514,7 @@ curl https://auth.thavarshan.com/v1/me \
   "id": "2e4902a9-e68e-4035-ab6f-6de966a6d7b1",
   "first_name": "Ada",
   "last_name": "Lovelace",
+  "username": "ada-lovelace",
   "email": "ada@example.com",
   "phone": "+14155552671",
   "date_of_birth": "1990-01-02",
@@ -550,6 +557,7 @@ At least one field must be provided. Unknown fields are rejected.
 | ----------------- | -------------- | -------- | ----------------------------------------------------------------------------------------------------------- |
 | `first_name`    | string         | No       | 1–100 characters after whitespace normalization; no control characters; cannot be null.                    |
 | `last_name`     | string         | No       | 1–100 characters after whitespace normalization; no control characters; cannot be null.                    |
+| `username`      | string         | No       | 3–30 characters; lowercase letters, digits, single interior hyphens; not reserved; cannot be null.        |
 | `phone`         | string         | No       | 1–32 input characters; normalized to `+digits`; 8–15 digits; must not start with `0`; cannot be null. |
 | `date_of_birth` | string or null | No       | `YYYY-MM-DD`; not in the future; year 1900 or later. Send `null` to clear it.                           |
 
@@ -561,6 +569,7 @@ curl -X PATCH https://auth.thavarshan.com/v1/me \
   -H 'Content-Type: application/json' \
   -d '{
     "first_name": "Ada Augusta",
+    "username": "ada-countess",
     "phone": "+14155559999",
     "date_of_birth": "1991-02-03"
   }'
@@ -572,17 +581,20 @@ Returns the updated `UserResponse`.
 
 **Errors:**
 
-| Status  | Code                  | Cause                                                      |
-| ------- | --------------------- | ---------------------------------------------------------- |
-| `401` | `missing_token`     | Missing or empty `Authorization` header.                 |
-| `401` | `invalid_token`     | Invalid or expired access token, or user no longer exists. |
-| `403` | `account_inactive`  | User is deactivated.                                       |
-| `413` | `payload_too_large` | Body exceeds 16 KiB.                                       |
-| `422` | `validation_error`  | Empty body, invalid fields, or unknown fields.             |
+| Status | Code                | Cause                                                      |
+| ------ | ------------------- | ---------------------------------------------------------- |
+| `401`  | `missing_token`     | Missing or empty `Authorization` header.                   |
+| `401`  | `invalid_token`     | Invalid or expired access token, or user no longer exists. |
+| `403`  | `account_inactive`  | User is deactivated.                                       |
+| `409`  | `username_in_use`   | Username is already taken by another account.              |
+| `413`  | `payload_too_large` | Body exceeds 16 KiB.                                       |
+| `422`  | `validation_error`  | Empty body, invalid fields, or unknown fields.             |
 
 **Notes:**
 
-- Only `first_name`, `last_name`, `phone`, and `date_of_birth` are mutable.
+- Only `first_name`, `last_name`, `username`, `phone`, and `date_of_birth`
+  are mutable. `username` is unique across accounts; re-submitting the
+  current username is allowed.
 - Email, password, `is_active`, and `is_admin` cannot be changed here.
 - An empty JSON object is rejected.
 - Existing access and refresh tokens remain valid after a profile update.
@@ -672,6 +684,7 @@ Cache-Control: public, max-age=300
 | `id`                | string         | User UUID.                                      |
 | `first_name`        | string         | Normalized first name.                          |
 | `last_name`         | string         | Normalized last name.                           |
+| `username`          | string         | Unique public handle; generated at registration and editable via `PATCH /v1/me`. |
 | `email`             | string         | Lowercase email address.                        |
 | `phone`             | string         | Normalized `+digits` phone number.            |
 | `date_of_birth`     | string or null | `YYYY-MM-DD`.                                 |
@@ -693,6 +706,7 @@ in JWT claims.
 | ----------------- | ----------------------- | ----------------------------------------------- |
 | `first_name`    | string or absent        | New normalized first name.                      |
 | `last_name`     | string or absent        | New normalized last name.                       |
+| `username`      | string or absent        | New lowercase handle; cannot be null.           |
 | `phone`         | string or absent        | New normalized E.164 phone number.              |
 | `date_of_birth` | string, null, or absent | New `YYYY-MM-DD` value, or `null` to clear. |
 
@@ -743,6 +757,20 @@ At least one field must be present.
 - Must be a valid email address.
 - Stored and looked up in lowercase.
 - Must be unique.
+
+### Username
+
+- Generated at registration from the slug of the full name
+  (`ada-lovelace`); collisions receive a `-2`, `-3`, ... suffix.
+- Optional at `PATCH /v1/me`; cannot be set to `null`.
+- 3–30 characters after trimming and lowercasing.
+- Lowercase letters and digits only, joined by single hyphens; must not
+  start or end with a hyphen. Underscores and other characters are
+  rejected.
+- Reserved handles are rejected (for example `admin`, `support`, `me`,
+  `api`); generated candidates skip reserved values.
+- Must be unique across accounts. The database enforces uniqueness.
+- Not included in JWT claims.
 
 ### Phone
 

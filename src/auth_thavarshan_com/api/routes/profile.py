@@ -11,6 +11,7 @@ from fastapi import APIRouter, Response
 from auth_thavarshan_com.api.dependencies import CurrentUser, ProfileServiceDep
 from auth_thavarshan_com.contracts.errors import (
     AdminProtectedError,
+    DuplicateUsernameError,
     InactiveAccountError,
     UserNotFoundError,
 )
@@ -51,6 +52,8 @@ async def update_me(
         updates["first_name"] = body.first_name
     if "last_name" in body.model_fields_set:
         updates["last_name"] = body.last_name
+    if "username" in body.model_fields_set:
+        updates["username"] = body.username
     if "phone" in body.model_fields_set:
         updates["phone"] = body.phone
     if "date_of_birth" in body.model_fields_set:
@@ -67,6 +70,10 @@ async def update_me(
         ) from exc
     except InactiveAccountError as exc:
         raise ApiError(403, "account_inactive", "Account is inactive") from exc
+    except DuplicateUsernameError as exc:
+        raise ApiError(
+            409, "username_in_use", "This username is already taken"
+        ) from exc
     return UserResponse(**user)
 
 

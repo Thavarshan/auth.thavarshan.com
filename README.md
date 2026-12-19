@@ -49,7 +49,8 @@ email protocols, and D1 access uses parameterized prepared statements.
 ├── Makefile
 ├── migrations/
 │   ├── 0001_initial.sql
-│   └── 0002_admin.sql
+│   ├── 0002_admin.sql
+│   └── 0003_username.sql
 ├── pyproject.toml
 ├── scripts/
 │   └── seed_admin.py
@@ -222,9 +223,10 @@ Do not apply remote migrations until the target database is confirmed.
 
 ### Schema
 
-- `users`: UUID primary key, names, unique email, phone, Argon2id password
-  hash, optional date of birth, active flag, admin flag, verification/login
-  timestamps.
+- `users`: UUID primary key, names, unique optional username (generated at
+  registration, backfilled by `0003_username.sql`), unique email, phone,
+  Argon2id password hash, optional date of birth, active flag, admin flag,
+  verification/login timestamps.
 - `sessions`: refresh-token session family, SHA-256 token hash, expiry,
   revocation, replacement session, user foreign key.
 - `email_verification_tokens`: single-use SHA-256 token hash, expiry, used
@@ -288,7 +290,9 @@ lowercase, uppercase, digit, symbol. Common passwords are rejected.
 
 If email delivery fails in production, the created user is rolled back.
 Phone numbers are stored but not verified; SMS verification is out of scope
-for v1, so `phone_verified_at` remains `null`.
+for v1, so `phone_verified_at` remains `null`. A unique username is
+generated from the name (`ada-lovelace`, with a `-2`, `-3`, ... suffix on
+collision) and returned in the user profile; it is not part of JWT claims.
 
 ### Login
 
@@ -317,14 +321,17 @@ curl -X PATCH http://127.0.0.1:8787/v1/me \
   -d '{
     "first_name": "Ada Augusta",
     "last_name": "King",
+    "username": "ada-countess",
     "phone": "+14155559999",
     "date_of_birth": "1991-02-03"
   }'
 ```
 
-Only `first_name`, `last_name`, `phone`, and `date_of_birth` are mutable.
-Send `"date_of_birth": null` to clear it. Email, password, active status, and
-admin status cannot be changed here.
+Only `first_name`, `last_name`, `username`, `phone`, and `date_of_birth` are
+mutable. Send `"date_of_birth": null` to clear it. Email, password, active
+status, and admin status cannot be changed here. Usernames must be 3–30
+characters of lowercase letters, digits, and single interior hyphens, must
+not be reserved, and must be unique (`409 username_in_use` otherwise).
 
 ### Delete account
 
@@ -373,7 +380,7 @@ curl -X POST http://127.0.0.1:8787/v1/logout-all \
 - JWT claims: `sub`, `iss`, `aud`, `iat`, `exp`, `jti`.
 - JWT header includes `kid`.
 - JWKS is public and cached for 5 minutes.
-- Access tokens contain no email, phone, name, or date of birth.
+- Access tokens contain no email, phone, name, username, or date of birth.
 - Access tokens cannot be revoked before expiry; logout revokes refresh
   sessions. Keep the 15-minute access-token lifetime short.
 
@@ -454,8 +461,8 @@ uv run pytest
 
 Current local results:
 
-- `90 passed`
-- Coverage `99.38%` with a required minimum of `90%`
+- `148 passed`
+- Coverage `97.81%` with a required minimum of `90%`
 - Ruff checks pass
 - Ruff format check passes
 - Pyright reports `0 errors`

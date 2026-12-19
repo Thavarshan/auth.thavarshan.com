@@ -20,6 +20,10 @@ class UserRepository(Protocol):
         """Fetch a user by email, including authentication fields."""
         ...
 
+    async def find_by_username(self, username: str) -> Mapping[str, Any] | None:
+        """Fetch a user by username, returning at least its identifier."""
+        ...
+
     async def get_public(self, user_id: str) -> Mapping[str, Any] | None:
         """Fetch a user's public profile."""
         ...
@@ -29,6 +33,7 @@ class UserRepository(Protocol):
         *,
         first_name: str,
         last_name: str,
+        username: str,
         email: str,
         phone: str,
         password_hash: str,

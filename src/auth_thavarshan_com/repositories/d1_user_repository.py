@@ -18,13 +18,13 @@ if TYPE_CHECKING:
     from auth_thavarshan_com.contracts.protocols.database import Database
 
 PUBLIC_USER_COLUMNS = (
-    "id, first_name, last_name, email, phone, date_of_birth, is_active, "
-    "is_admin, email_verified_at, phone_verified_at, last_login_at, "
-    "created_at, updated_at"
+    "id, first_name, last_name, username, email, phone, date_of_birth, "
+    "is_active, is_admin, email_verified_at, phone_verified_at, "
+    "last_login_at, created_at, updated_at"
 )
 
 UPDATEABLE_PROFILE_FIELDS = frozenset(
-    {"first_name", "last_name", "phone", "date_of_birth"}
+    {"first_name", "last_name", "username", "phone", "date_of_birth"}
 )
 
 
@@ -38,11 +38,20 @@ class D1UserRepository:
         """Fetch a normalized-email match, including its password hash."""
         return await fetch_one(
             self._db,
-            "SELECT id, first_name, last_name, email, phone, password_hash, "
-            "date_of_birth, is_active, is_admin, email_verified_at, "
+            "SELECT id, first_name, last_name, username, email, phone, "
+            "password_hash, date_of_birth, is_active, is_admin, "
+            "email_verified_at, "
             "phone_verified_at, last_login_at, created_at, updated_at "
             "FROM users WHERE email = ?",
             (normalize_email(email),),
+        )
+
+    async def find_by_username(self, username: str) -> Mapping[str, Any] | None:
+        """Fetch a user by username; callers only need its identifier."""
+        return await fetch_one(
+            self._db,
+            "SELECT id, username FROM users WHERE username = ?",
+            (username,),
         )
 
     async def get_public(self, user_id: str) -> Mapping[str, Any] | None:
@@ -58,6 +67,7 @@ class D1UserRepository:
         *,
         first_name: str,
         last_name: str,
+        username: str,
         email: str,
         phone: str,
         password_hash: str,
@@ -68,13 +78,14 @@ class D1UserRepository:
         user_id = str(uuid.uuid4())
         await execute(
             self._db,
-            "INSERT INTO users (id, first_name, last_name, email, phone, "
-            "password_hash, date_of_birth, is_active, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+            "INSERT INTO users (id, first_name, last_name, username, email, "
+            "phone, password_hash, date_of_birth, is_active, created_at, "
+            "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
             (
                 user_id,
                 first_name,
                 last_name,
+                username,
                 email,
                 phone,
                 password_hash,

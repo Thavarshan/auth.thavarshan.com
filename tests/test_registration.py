@@ -197,13 +197,20 @@ async def test_register_maps_unique_constraint_race(
         ResendEmailSender,
     )
 
-    async def no_user(self: Any, email: str) -> None:
-        return None
+    lookups = {"count": 0}
+
+    async def racing_user(self: Any, email: str) -> dict[str, str] | None:
+        # The pre-insert check misses the concurrent registration, but the
+        # service's re-check after the unique violation finds it.
+        lookups["count"] += 1
+        if lookups["count"] == 1:
+            return None
+        return {"id": "already-exists"}
 
     async def conflict(self: Any, **kwargs: Any) -> str:
         raise Exception("UNIQUE constraint failed: users.email")
 
-    monkeypatch.setattr(D1UserRepository, "find_by_email", no_user)
+    monkeypatch.setattr(D1UserRepository, "find_by_email", racing_user)
     monkeypatch.setattr(D1UserRepository, "create", conflict)
     with pytest.raises(DuplicateEmailError):
         await RegistrationService(

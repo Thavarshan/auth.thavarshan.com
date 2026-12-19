@@ -15,6 +15,7 @@ from pydantic import (
 from auth_thavarshan_com.core.validation import (
     normalize_name,
     normalize_phone,
+    normalize_username,
     validate_date_of_birth,
 )
 
@@ -31,6 +32,7 @@ class UpdateProfileRequest(BaseModel):
 
     first_name: str | None = Field(default=None, min_length=1, max_length=100)
     last_name: str | None = Field(default=None, min_length=1, max_length=100)
+    username: str | None = Field(default=None, min_length=3, max_length=30)
     phone: str | None = Field(default=None, min_length=1, max_length=32)
     date_of_birth: date | None = None
 
@@ -42,6 +44,15 @@ class UpdateProfileRequest(BaseModel):
             return None
 
         return normalize_name(value)
+
+    @field_validator("username")
+    @classmethod
+    def _validate_username(cls, value: str | None) -> str | None:
+        """Normalize and validate a username when the field is present."""
+        if value is None:
+            return None
+
+        return normalize_username(value)
 
     @field_validator("phone")
     @classmethod
@@ -64,9 +75,9 @@ class UpdateProfileRequest(BaseModel):
         if not self.model_fields_set:
             raise ValueError("At least one profile field must be provided")
 
-        # ``date_of_birth`` may be cleared with null, but names and phone
-        # number are required profile fields and cannot be removed.
-        for field in ("first_name", "last_name", "phone"):
+        # ``date_of_birth`` may be cleared with null, but names, username,
+        # and phone number are required profile fields and cannot be removed.
+        for field in ("first_name", "last_name", "username", "phone"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} must not be null")
 

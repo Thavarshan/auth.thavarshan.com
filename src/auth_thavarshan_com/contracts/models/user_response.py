@@ -18,6 +18,7 @@ class UserResponse(BaseModel):
     id: str
     first_name: str
     last_name: str
+    username: str
 
     # Contact details
     email: EmailStr

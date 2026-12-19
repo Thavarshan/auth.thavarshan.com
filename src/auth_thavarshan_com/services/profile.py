@@ -11,6 +11,9 @@ from typing import TYPE_CHECKING, Any
 from auth_thavarshan_com.contracts.errors.admin_protected_error import (
     AdminProtectedError,
 )
+from auth_thavarshan_com.contracts.errors.duplicate_username_error import (
+    DuplicateUsernameError,
+)
 from auth_thavarshan_com.contracts.errors.inactive_account_error import (
     InactiveAccountError,
 )
@@ -18,6 +21,7 @@ from auth_thavarshan_com.contracts.errors.user_not_found_error import (
     UserNotFoundError,
 )
 from auth_thavarshan_com.core.time import now_iso
+from auth_thavarshan_com.core.validation import is_unique_violation
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -51,9 +55,29 @@ class ProfileService:
         user_id: str,
         updates: Mapping[str, str | None],
     ) -> dict[str, Any]:
-        """Update an active user's allowed fields and return the new profile."""
-        await self.get_current_user(user_id)
-        user = await self._users.update_profile(user_id, updates, now=now_iso())
+        """Update an active user's allowed fields and return the new profile.
+
+        A username change must not take a handle owned by another account;
+        keeping the current username is allowed. The database unique
+        constraint closes the race between the check and the update.
+        """
+        current = await self.get_current_user(user_id)
+        if "username" in updates and updates["username"] != current.get(
+            "username"
+        ):
+            existing = await self._users.find_by_username(
+                str(updates["username"])
+            )
+            if existing is not None and existing["id"] != user_id:
+                raise DuplicateUsernameError
+        try:
+            user = await self._users.update_profile(
+                user_id, updates, now=now_iso()
+            )
+        except Exception as exc:
+            if is_unique_violation(exc):
+                raise DuplicateUsernameError from exc
+            raise
         if user is None:
             raise UserNotFoundError
         return dict(user)

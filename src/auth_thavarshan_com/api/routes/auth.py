@@ -18,6 +18,7 @@ from auth_thavarshan_com.api.dependencies import (
 )
 from auth_thavarshan_com.contracts.errors import (
     DuplicateEmailError,
+    DuplicateUsernameError,
     EmailDeliveryError,
     EmailNotVerifiedError,
     InactiveAccountError,
@@ -71,6 +72,12 @@ async def register(
             409,
             "email_in_use",
             "An account with this email already exists",
+        ) from exc
+    except DuplicateUsernameError as exc:
+        raise ApiError(
+            409,
+            "username_in_use",
+            "This username is already taken",
         ) from exc
     except EmailDeliveryError as exc:
         raise ApiError(

@@ -5,6 +5,7 @@ from __future__ import annotations
 from .admin_protected_error import AdminProtectedError
 from .api_error import ApiError
 from .duplicate_email_error import DuplicateEmailError
+from .duplicate_username_error import DuplicateUsernameError
 from .email_delivery_error import EmailDeliveryError
 from .email_not_verified_error import EmailNotVerifiedError
 from .inactive_account_error import InactiveAccountError
@@ -19,6 +20,7 @@ __all__ = [
     "AdminProtectedError",
     "ApiError",
     "DuplicateEmailError",
+    "DuplicateUsernameError",
     "EmailDeliveryError",
     "EmailNotVerifiedError",
     "InactiveAccountError",
