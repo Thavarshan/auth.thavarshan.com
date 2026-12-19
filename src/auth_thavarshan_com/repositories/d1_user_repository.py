@@ -11,7 +11,7 @@ import uuid
 from typing import TYPE_CHECKING, Any, cast
 
 from auth_thavarshan_com.core.validation import normalize_email
-from auth_thavarshan_com.db.d1 import execute, fetch_one
+from auth_thavarshan_com.db.d1 import execute, fetch_all, fetch_one
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -27,6 +27,7 @@ PUBLIC_USER_COLUMNS = (
 UPDATEABLE_PROFILE_FIELDS = frozenset(
     {"first_name", "last_name", "username", "phone", "date_of_birth"}
 )
+UPDATEABLE_ADMIN_FIELDS = UPDATEABLE_PROFILE_FIELDS | {"is_active", "is_admin"}
 
 
 class D1UserRepository:
@@ -74,6 +75,37 @@ class D1UserRepository:
             (user_id,),
         )
         return self._decode_roles(user)
+
+    async def list_public(
+        self,
+        *,
+        limit: int,
+        after_id: str | None = None,
+        email: str | None = None,
+    ) -> list[Mapping[str, Any]]:
+        """List profiles by ID with optional exact email filtering."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if email is not None:
+            clauses.append("email = ?")
+            params.append(normalize_email(email))
+        if after_id is not None:
+            clauses.append("id > ?")
+            params.append(after_id)
+
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
+        rows = await fetch_all(
+            self._db,
+            f"SELECT {PUBLIC_USER_COLUMNS} FROM users{where} "  # noqa: S608
+            "ORDER BY id ASC LIMIT ?",
+            params,
+        )
+        return [
+            decoded
+            for row in rows
+            if (decoded := self._decode_roles(row)) is not None
+        ]
 
     @staticmethod
     def _decode_roles(
@@ -150,6 +182,37 @@ class D1UserRepository:
         params: list[str | None] = [updates[field] for field in fields]
         params.extend((now, user_id))
 
+        await execute(
+            self._db,
+            f"UPDATE users SET {assignments}, updated_at = ? WHERE id = ?",  # noqa: S608
+            params,
+        )
+        return await self.get_public(user_id)
+
+    async def update_admin_user(
+        self,
+        user_id: str,
+        updates: Mapping[str, str | bool | None],
+        *,
+        now: str,
+    ) -> Mapping[str, Any] | None:
+        """Apply admin-allowlisted fields; database triggers protect admins."""
+        unknown = set(updates) - UPDATEABLE_ADMIN_FIELDS
+        if unknown:
+            raise ValueError("Unsupported admin user field")
+        if not updates:
+            return await self.get_public(user_id)
+
+        fields = sorted(updates)
+        assignments = ", ".join(f"{field} = ?" for field in fields)
+        params: list[Any] = [
+            int(value)
+            if field in {"is_active", "is_admin"} and value is not None
+            else value
+            for field in fields
+            for value in (updates[field],)
+        ]
+        params.extend((now, user_id))
         await execute(
             self._db,
             f"UPDATE users SET {assignments}, updated_at = ? WHERE id = ?",  # noqa: S608

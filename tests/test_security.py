@@ -10,7 +10,7 @@ import jwt
 import pytest
 
 from auth_thavarshan_com import main
-from auth_thavarshan_com.api import dependencies as api_dependencies
+from auth_thavarshan_com.api import providers as api_providers
 from auth_thavarshan_com.core import passwords
 from auth_thavarshan_com.security import tokens
 from conftest import EnvMiddleware
@@ -72,6 +72,7 @@ async def test_cors_allows_configured_origin(
     )
     assert "Authorization" in response.headers["access-control-allow-headers"]
     methods = response.headers["access-control-allow-methods"]
+    assert "PUT" in methods
     assert "PATCH" in methods
     assert "DELETE" in methods
 
@@ -128,7 +129,7 @@ async def test_unhandled_errors_do_not_leak_internals(
         def broken_db(request: Any) -> Any:
             raise RuntimeError("secret database detail")
 
-        monkeypatch.setattr(api_dependencies, "get_db", broken_db)
+        monkeypatch.setattr(api_providers, "get_db", broken_db)
         response = await client.get(
             "/v1/me",
             headers={"Authorization": f"Bearer {access_token}"},

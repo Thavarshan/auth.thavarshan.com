@@ -297,6 +297,10 @@ Validation errors may include a `fields` object.
 | `POST` | `/v1/me/email/confirm` | Email token in body | Confirm the new email address. |
 | `POST` | `/v1/me/password` | Bearer access token | Change password and revoke all tokens. |
 | `PUT` | `/v1/users/{user_id}/roles` | Admin bearer token | Replace a user's assigned roles. |
+| `GET` | `/v1/users` | Admin bearer token | List users with cursor pagination; optionally filter by exact email. |
+| `GET` | `/v1/users/{user_id}` | Admin bearer token | Read any user's public profile, including inactive users. |
+| `PATCH` | `/v1/users/{user_id}` | Admin bearer token | Update a user's profile or activation state. |
+| `DELETE` | `/v1/users/{user_id}` | Admin bearer token | Permanently delete a user; permanent admins are protected. |
 | `DELETE` | `/v1/me` | Bearer access token | Permanently delete the current user account. |
 | `GET` | `/.well-known/jwks.json` | None | Public JWKS for token verification. |
 
@@ -528,8 +532,8 @@ uv run pytest
 
 Current local results:
 
-- `227 passed`
-- Coverage `92.26%` with a required minimum of `90%`
+- `233 passed`
+- Coverage `91.44%` with a required minimum of `90%`
 - Ruff checks pass
 - Ruff format check passes
 - Pyright reports `0 errors`

@@ -486,6 +486,19 @@ revocation matters; otherwise the old role snapshot remains usable until the
 15-minute access token expires. Role changes do not revoke refresh sessions:
 refreshing issues a token with the current roles.
 
+## Administrative user management
+
+Users with `is_admin: true` can list users through `GET /v1/users`, retrieve
+one by ID, update profile fields and activation state, or delete non-admin
+accounts. Listing uses ascending user-ID cursor pagination (`limit` defaults
+to 20, maximum 100); pass the returned `next_cursor` to continue. An optional
+`email` query parameter performs an exact, case-insensitive email filter.
+
+Deactivation blocks login and refresh immediately and invalidates existing
+access tokens through the user's token version. Permanent admin accounts
+cannot be deactivated or deleted. See the
+[API reference](api.md#admin-user-management) for request fields and errors.
+
 ## Email address changes
 
 1. The authenticated client calls `POST /v1/me/email` with `new_email` and the
@@ -645,8 +658,8 @@ paths.
 
 Current local results:
 
-- `227 passed`
-- Coverage `92.26%` against a required minimum of `90%`
+- `233 passed`
+- Coverage `91.44%` against a required minimum of `90%`
 - Ruff lint and format checks pass
 - Pyright reports `0 errors`
 

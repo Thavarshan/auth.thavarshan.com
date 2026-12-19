@@ -32,6 +32,7 @@ the [Usage Guide](usage.md) are the API contract.
 - [Current user](#current-user)
 - [Update current user](#update-current-user)
 - [Assign user roles](#assign-user-roles)
+- [Admin user management](#admin-user-management)
 - [Change email address](#change-email-address)
 - [Change password](#change-password)
 - [Delete current user](#delete-current-user)
@@ -144,7 +145,7 @@ Validation errors include a `fields` array:
 | `invalid_credentials`          | `401`       | Email or password is incorrect.                                                     |
 | `email_not_verified`           | `403`       | The account exists but the email is not verified.                                   |
 | `account_inactive`             | `403`       | The account is deactivated.                                                         |
-| `admin_protected`              | `403`       | Permanent admin accounts cannot be deleted.                                         |
+| `admin_protected`              | `403`       | Permanent admin accounts cannot be deleted, deactivated, or demoted.                |
 | `invalid_refresh_token`        | `401`       | Refresh token is invalid, expired, revoked, reused, or belongs to an inactive user. |
 | `missing_token`                | `401`       | The `Authorization` header is missing or empty.                                     |
 | `invalid_token`                | `401`       | The access token is invalid or expired.                                             |
@@ -192,6 +193,10 @@ Validation errors include a `fields` array:
 | `POST`   | `/v1/me/password`   | Bearer access token   | `204` |
 | `PUT`    | `/v1/users/{user_id}/roles` | Admin bearer token | `200` |
 | `DELETE` | `/v1/me`            | Bearer access token   | `204` |
+| `GET`    | `/v1/users`         | Admin bearer token    | `200` |
+| `GET`    | `/v1/users/{user_id}` | Admin bearer token   | `200` |
+| `PATCH`  | `/v1/users/{user_id}` | Admin bearer token   | `200` |
+| `DELETE` | `/v1/users/{user_id}` | Admin bearer token   | `204` |
 | `GET`    | `/.well-known/jwks.json` | None                  | `200` |
 
 ## Health
@@ -921,6 +926,109 @@ not revoke tokens.
 | `404`  | `user_not_found`  | Target user does not exist. |
 | `422`  | `validation_error`| Invalid role list or unknown request fields. |
 
+## Admin user management
+
+All endpoints in this section require a bearer access token for a user whose
+current database record has `is_admin: true`. Admin status is checked on each
+request; a role claim alone does not grant administrative access. Non-admins
+receive `403 admin_required`.
+
+### `GET /v1/users`
+
+List users, including inactive users. Results use forward-only keyset
+pagination in ascending lexicographic `id` order, providing a deterministic
+order without offset shifts when records are inserted or removed.
+
+**Query parameters:**
+
+| Parameter | Type | Default | Rules |
+| --------- | ---- | ------- | ----- |
+| `limit` | integer | `20` | Between 1 and 100. |
+| `cursor` | UUID | none | Pass the previous response's `next_cursor` to continue after that user ID. |
+| `email` | string | none | Exact email match, validated and normalized case-insensitively. |
+
+The cursor is a position, not a snapshot: users inserted with IDs before the
+cursor will not appear in later pages. An email-filtered result uses the same
+page format.
+
+**Success:** `200 OK`
+
+```json
+{
+  "items": [
+    {
+      "id": "2e4902a9-e68e-4035-ab6f-6de966a6d7b1",
+      "first_name": "Ada",
+      "last_name": "Lovelace",
+      "username": "ada-lovelace",
+      "email": "ada@example.com",
+      "phone": "+14155552671",
+      "date_of_birth": "1990-01-02",
+      "is_active": true,
+      "is_admin": false,
+      "roles": [],
+      "email_verified_at": "2026-12-06T01:37:04Z",
+      "phone_verified_at": null,
+      "last_login_at": null,
+      "created_at": "2026-12-06T01:36:59Z",
+      "updated_at": "2026-12-06T01:37:04Z"
+    }
+  ],
+  "limit": 20,
+  "next_cursor": null
+}
+```
+
+Each item is a full `UserResponse`. When another page is available,
+`next_cursor` is the final item's ID; otherwise it is `null`.
+
+### `GET /v1/users/{user_id}`
+
+Return a user's public profile, including inactive accounts.
+
+**Success:** `200 OK`, with a `UserResponse`.
+
+### `PATCH /v1/users/{user_id}`
+
+Update an account's profile and/or activation state. An empty body is rejected.
+Profile fields use the same validation and normalization as `PATCH /v1/me`.
+
+| Field | Type | Rules |
+| ----- | ---- | ----- |
+| `first_name`, `last_name` | string | Optional; 1–100 characters after normalization. |
+| `username` | string | Optional; 3–30 characters, unique, normalized as described under [Username](#username). |
+| `phone` | string | Optional; normalized international phone number. |
+| `date_of_birth` | date or null | Optional; `null` clears it. |
+| `is_active` | boolean | Optional; `false` deactivates and `true` reactivates. |
+| `is_admin` | boolean | Optional; `true` promotes a user to permanent admin status. Existing admins cannot be demoted. |
+
+Email, password, and roles cannot be changed through this endpoint. Use
+`PUT /v1/users/{user_id}/roles` to assign roles. Once promoted, an admin cannot
+be demoted, deactivated, or deleted. Deactivation increments `token_version`,
+immediately invalidating existing access tokens at this service; login is
+blocked and refresh tokens are rejected while the account is inactive.
+Reactivation does not restore old access tokens.
+
+**Success:** `200 OK`, with the updated `UserResponse`.
+
+### `DELETE /v1/users/{user_id}`
+
+Permanently delete a user and cascade-delete dependent sessions and
+verification records. Permanent admins cannot be deleted.
+
+**Success:** `204 No Content`.
+
+**Common errors for admin user endpoints:**
+
+| Status | Code | Cause |
+| ------ | ---- | ----- |
+| `401` | `missing_token` / `invalid_token` | Missing, invalid, or expired bearer access token. |
+| `403` | `admin_required` | Caller is not an administrator. |
+| `403` | `admin_protected` | Attempt to deactivate or delete a permanent admin. |
+| `404` | `user_not_found` | Target user does not exist. |
+| `409` | `username_in_use` | Username is already assigned to another account. |
+| `422` | `validation_error` | Invalid query, body, or unknown field. |
+
 ## Change email address
 
 ### `POST /v1/me/email`
@@ -1178,6 +1286,23 @@ At least one field must be present.
 | ------- | --------------- | ----------- |
 | `roles` | array of string | Complete replacement role list; up to 50 unique normalized names. Empty clears all roles. |
 
+### `AdminUpdateUserRequest`
+
+The optional `first_name`, `last_name`, `username`, `phone`, and
+`date_of_birth` fields follow `UpdateProfileRequest`; it also accepts optional
+boolean `is_active` and `is_admin` fields. All supplied fields are applied
+together. `email`, `password`, and `roles` are not accepted. Setting
+`is_admin: true` promotes the user permanently; an existing admin cannot be
+demoted.
+
+### `UserPageResponse`
+
+| Field | Type | Description |
+| ----- | ---- | ----------- |
+| `items` | array of `UserResponse` | Current page in ascending user-ID order. |
+| `limit` | integer | Requested page size (1–100). |
+| `next_cursor` | string or null | Last returned user ID when another page is available. |
+
 ### `RegisterResponse`
 
 | Field                       | Type             | Description                                              |
@@ -1376,12 +1501,10 @@ appears in one delivery per endpoint.
 | --------------------- | ----------------------------------------------------------- | ------------------------------------------------ |
 | `user.created`        | Registration completes (verification email sent).           | Public user profile (as in `UserResponse`).      |
 | `user.verified`       | Email verification succeeds.                                | Public user profile.                             |
-| `user.updated`        | Profile update or administrator role assignment succeeds.   | Public user profile plus `changed_fields`.       |
+| `user.updated`        | Profile update or administrator update/role assignment succeeds. | Public user profile plus `changed_fields`.       |
+| `user.deactivated`    | An administrator deactivates an account.                    | Public user profile plus `changed_fields`.       |
 | `user.deleted`        | Account deletion succeeds.                                  | Final public user profile snapshot.              |
 | `session.revoked`     | Logout (`scope: "session"`), logout-all (`scope: "all"`), or refresh-token reuse (`scope: "family"`). | `user_id`, `scope`, `family_id` (for session/family), `token_version` (for logout-all), and optional `reason`. |
-
-`user.deactivated` is reserved for a future admin deactivation action;
-no endpoint currently deactivates accounts, so nothing emits it yet.
 
 **Payload envelope:**
 
@@ -1521,7 +1644,6 @@ The following are not part of the v1 API:
 - SMS or phone verification.
 - MFA/TOTP.
 - OAuth or social login.
-- General admin or user-management endpoints beyond invitations and role assignment.
-- Pagination or bulk listing.
+- Bulk user operations.
 - Idempotency keys.
 - OpenAPI/Swagger UI.

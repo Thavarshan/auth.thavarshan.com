@@ -25,10 +25,7 @@ from auth_thavarshan_com.contracts.errors.user_not_found_error import (
     UserNotFoundError,
 )
 from auth_thavarshan_com.core.time import now_iso
-from auth_thavarshan_com.core.validation import (
-    is_unique_violation,
-    normalize_role,
-)
+from auth_thavarshan_com.core.validation import is_unique_violation
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -109,32 +106,6 @@ class ProfileService:
             kind="profile_updated",
             changed_fields=tuple(sorted(updates)),
         )
-        return updated
-
-    async def assign_roles(
-        self, user_id: str, roles: list[str]
-    ) -> dict[str, Any]:
-        """Replace an active user's roles and invalidate prior access tokens."""
-        normalized = [normalize_role(role) for role in roles]
-        if len(set(normalized)) != len(normalized):
-            raise ValueError("Role names must be unique")
-        normalized.sort()
-
-        current = await self.get_current_user(user_id)
-        if current.get("roles", []) == normalized:
-            return current
-
-        user = await self._users.update_roles(
-            user_id, normalized, now=now_iso()
-        )
-        if user is None:
-            raise UserNotFoundError
-        updated = dict(user)
-        if self._webhooks is not None:
-            await self._webhooks.emit(
-                "user.updated",
-                {**updated, "changed_fields": ["roles"]},
-            )
         return updated
 
     async def delete_current_user(self, user_id: str) -> None:

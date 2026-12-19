@@ -3,26 +3,9 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any
 
 import httpx
-import pytest
-
-from auth_thavarshan_com.api.container import ServiceContainer
-
-if TYPE_CHECKING:
-    from fastapi import Request
-
-
-def test_service_container_resolves_and_rejects_unknown_services() -> None:
-    """Services are resolved through registered request-aware factories."""
-    container = ServiceContainer()
-    sentinel = object()
-    request = cast("Request", object())
-    container.bind(object, lambda _: sentinel)
-    assert container.resolve(object, request) is sentinel
-    with pytest.raises(LookupError, match="No service registered"):
-        container.resolve(float, request)
 
 
 async def test_kernel_adds_request_id_and_logs_requests(

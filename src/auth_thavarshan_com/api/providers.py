@@ -1,15 +1,17 @@
-"""Bind application abstractions to their Worker-backed implementations.
+"""FastAPI providers that compose repositories and application services."""
 
-Factories resolve environment and database resources from the active request,
-then compose repositories and services at the API boundary.
-"""
+# FastAPI resolves these protocol annotations at runtime for dependency
+# injection.
+# ruff: noqa: TC001
 
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import Annotated, Any
 
-from auth_thavarshan_com.api import dependencies
+from fastapi import Depends, Request
+
+from auth_thavarshan_com.api.resources import get_db, get_env
 from auth_thavarshan_com.contracts.protocols.email_change_repository import (
     EmailChangeRepository,
 )
@@ -61,171 +63,205 @@ from auth_thavarshan_com.services.rate_limiting import RateLimitService
 from auth_thavarshan_com.services.registration import RegistrationService
 from auth_thavarshan_com.services.resend_email_sender import ResendEmailSender
 from auth_thavarshan_com.services.sessions import SessionService
+from auth_thavarshan_com.services.user_management import UserManagementService
 from auth_thavarshan_com.services.verification import VerificationService
-from auth_thavarshan_com.services.webhooks import (
-    WebhookService,
-    webhook_urls,
-)
+from auth_thavarshan_com.services.webhooks import WebhookService, webhook_urls
 
-if TYPE_CHECKING:
-    from fastapi import Request
-
-    from auth_thavarshan_com.api.container import ServiceContainer
+logger = logging.getLogger(__name__)
 
 
-def _user_repository(request: Request) -> UserRepository:
-    """Build the user repository for the request's D1 database."""
-    return D1UserRepository(dependencies.get_db(request))
+def get_user_repository(request: Request) -> UserRepository:
+    """Provide the user repository bound to this request's D1 database."""
+    return D1UserRepository(get_db(request))
 
 
-def _session_repository(request: Request) -> SessionRepository:
-    """Build the session repository for the request's D1 database."""
-    return D1SessionRepository(dependencies.get_db(request))
+def get_session_repository(request: Request) -> SessionRepository:
+    """Provide the refresh-session repository."""
+    return D1SessionRepository(get_db(request))
 
 
-def _verification_repository(request: Request) -> VerificationRepository:
-    """Build the verification repository for the request's D1 database."""
-    return D1VerificationRepository(dependencies.get_db(request))
+def get_verification_repository(request: Request) -> VerificationRepository:
+    """Provide the email-verification repository."""
+    return D1VerificationRepository(get_db(request))
 
 
-def _email_change_repository(request: Request) -> EmailChangeRepository:
-    """Build the email-change repository for the request's D1 database."""
-    return D1EmailChangeRepository(dependencies.get_db(request))
+def get_email_change_repository(request: Request) -> EmailChangeRepository:
+    """Provide the email-change repository."""
+    return D1EmailChangeRepository(get_db(request))
 
 
-def _invitation_repository(request: Request) -> InvitationRepository:
-    """Build the invitation repository for the request's D1 database."""
-    return D1InvitationRepository(dependencies.get_db(request))
+def get_invitation_repository(request: Request) -> InvitationRepository:
+    """Provide the invitation repository."""
+    return D1InvitationRepository(get_db(request))
 
 
-def _email_sender(request: Request) -> EmailSender:
-    """Build the Resend adapter from the request's Worker environment."""
-    return ResendEmailSender(dependencies.get_env(request))
+def get_rate_limit_repository(request: Request) -> RateLimitRepository:
+    """Provide the rate-limit repository."""
+    return D1RateLimitRepository(get_db(request))
 
 
-def _access_token_service(request: Request) -> AccessTokenService:
-    """Build the token service from the request's Worker environment."""
-    return AccessTokenService(dependencies.get_env(request))
+def get_webhook_repository(request: Request) -> WebhookRepository:
+    """Provide the webhook outbox repository."""
+    return D1WebhookRepository(get_db(request))
 
 
-def _rate_limit_repository(request: Request) -> RateLimitRepository:
-    """Build the rate-limit repository for the request's D1 database."""
-    return D1RateLimitRepository(dependencies.get_db(request))
+def get_email_sender(request: Request) -> EmailSender:
+    """Provide the configured Resend-backed email sender."""
+    return ResendEmailSender(get_env(request))
 
 
-def _webhook_repository(request: Request) -> WebhookRepository:
-    """Build the webhook outbox repository for the request's D1 database."""
-    return D1WebhookRepository(dependencies.get_db(request))
+def get_access_token_service(request: Request) -> AccessTokenService:
+    """Provide access-token operations for this Worker environment."""
+    return AccessTokenService(get_env(request))
 
 
-def _webhook_service(request: Request) -> WebhookService:
-    """Build the webhook emitter from the request's configured URLs."""
+def get_webhook_service(
+    request: Request,
+    repository: Annotated[WebhookRepository, Depends(get_webhook_repository)],
+) -> WebhookService:
+    """Provide an event emitter configured for this environment."""
     return WebhookService(
-        _webhook_repository(request),
-        urls=webhook_urls(dependencies.get_env(request)),
+        repository,
+        urls=webhook_urls(get_env(request)),
     )
+
+
+def get_session_service(
+    sessions: Annotated[SessionRepository, Depends(get_session_repository)],
+    webhooks: Annotated[WebhookService, Depends(get_webhook_service)],
+    users: Annotated[UserRepository, Depends(get_user_repository)],
+) -> SessionService:
+    """Compose refresh-session operations and their persistence adapters."""
+    return SessionService(sessions, webhooks, users)
+
+
+def get_authentication_service(
+    users: Annotated[UserRepository, Depends(get_user_repository)],
+    sessions: Annotated[SessionService, Depends(get_session_service)],
+) -> AuthenticationService:
+    """Compose credential authentication and session creation."""
+    return AuthenticationService(users, sessions)
+
+
+def get_registration_service(
+    users: Annotated[UserRepository, Depends(get_user_repository)],
+    verifications: Annotated[
+        VerificationRepository, Depends(get_verification_repository)
+    ],
+    emails: Annotated[EmailSender, Depends(get_email_sender)],
+    webhooks: Annotated[WebhookService, Depends(get_webhook_service)],
+) -> RegistrationService:
+    """Compose account registration and email verification delivery."""
+    return RegistrationService(users, verifications, emails, webhooks)
+
+
+def get_verification_service(
+    verifications: Annotated[
+        VerificationRepository, Depends(get_verification_repository)
+    ],
+    users: Annotated[UserRepository, Depends(get_user_repository)],
+    webhooks: Annotated[WebhookService, Depends(get_webhook_service)],
+    emails: Annotated[EmailSender, Depends(get_email_sender)],
+) -> VerificationService:
+    """Compose email-token verification and account notification."""
+    return VerificationService(verifications, users, webhooks, emails)
+
+
+def get_profile_service(
+    users: Annotated[UserRepository, Depends(get_user_repository)],
+    webhooks: Annotated[WebhookService, Depends(get_webhook_service)],
+    emails: Annotated[EmailSender, Depends(get_email_sender)],
+) -> ProfileService:
+    """Compose self-service profile operations."""
+    return ProfileService(users, webhooks, emails)
+
+
+def get_user_management_service(
+    users: Annotated[UserRepository, Depends(get_user_repository)],
+    webhooks: Annotated[WebhookService, Depends(get_webhook_service)],
+) -> UserManagementService:
+    """Compose administrator user-management operations."""
+    return UserManagementService(users, webhooks)
+
+
+def get_email_change_service(
+    users: Annotated[UserRepository, Depends(get_user_repository)],
+    changes: Annotated[
+        EmailChangeRepository, Depends(get_email_change_repository)
+    ],
+    emails: Annotated[EmailSender, Depends(get_email_sender)],
+    webhooks: Annotated[WebhookService, Depends(get_webhook_service)],
+) -> EmailChangeService:
+    """Compose the email-change workflow."""
+    return EmailChangeService(users, changes, emails, webhooks)
+
+
+def get_password_change_service(
+    users: Annotated[UserRepository, Depends(get_user_repository)],
+    sessions: Annotated[SessionService, Depends(get_session_service)],
+    emails: Annotated[EmailSender, Depends(get_email_sender)],
+) -> PasswordChangeService:
+    """Compose authenticated password changes."""
+    return PasswordChangeService(users, sessions, emails)
+
+
+def get_invitation_service(
+    users: Annotated[UserRepository, Depends(get_user_repository)],
+    invitations: Annotated[
+        InvitationRepository, Depends(get_invitation_repository)
+    ],
+    emails: Annotated[EmailSender, Depends(get_email_sender)],
+    webhooks: Annotated[WebhookService, Depends(get_webhook_service)],
+) -> InvitationService:
+    """Compose administrator invitations and password setup."""
+    return InvitationService(users, invitations, emails, webhooks)
+
+
+def get_rate_limit_service(
+    request: Request,
+    limits: Annotated[RateLimitRepository, Depends(get_rate_limit_repository)],
+) -> RateLimitService:
+    """Compose request-specific rate limits and configuration."""
+    return RateLimitService(limits, get_env(request))
+
+
+AccessTokenServiceDep = Annotated[
+    AccessTokenService, Depends(get_access_token_service)
+]
+AuthenticationServiceDep = Annotated[
+    AuthenticationService, Depends(get_authentication_service)
+]
+EmailChangeServiceDep = Annotated[
+    EmailChangeService, Depends(get_email_change_service)
+]
+InvitationServiceDep = Annotated[
+    InvitationService, Depends(get_invitation_service)
+]
+PasswordChangeServiceDep = Annotated[
+    PasswordChangeService, Depends(get_password_change_service)
+]
+ProfileServiceDep = Annotated[ProfileService, Depends(get_profile_service)]
+RateLimitServiceDep = Annotated[
+    RateLimitService, Depends(get_rate_limit_service)
+]
+RegistrationServiceDep = Annotated[
+    RegistrationService, Depends(get_registration_service)
+]
+SessionServiceDep = Annotated[SessionService, Depends(get_session_service)]
+UserManagementServiceDep = Annotated[
+    UserManagementService, Depends(get_user_management_service)
+]
+UserRepositoryDep = Annotated[UserRepository, Depends(get_user_repository)]
+VerificationServiceDep = Annotated[
+    VerificationService, Depends(get_verification_service)
+]
 
 
 async def run_webhook_delivery(env: Any) -> None:
     """Deliver due webhooks; invoked by the Worker's scheduled handler."""
     db = getattr(env, "DB", None)
     if db is None:
-        logging.getLogger(__name__).error(
-            "Webhook delivery skipped: D1 binding DB is unavailable"
-        )
+        logger.error("Webhook delivery skipped: D1 binding DB is unavailable")
         return
     service = WebhookService(D1WebhookRepository(db), urls=webhook_urls(env))
     await service.deliver_due(env)
-
-
-def register_services(container: ServiceContainer) -> None:
-    """Register repository, email, and business-service factories.
-
-    The nested factories compose dependencies through the same container so
-    all adapters use resources associated with the current request.
-    """
-
-    def session_service(request: Request) -> SessionService:
-        return SessionService(
-            container.resolve(SessionRepository, request),
-            container.resolve(WebhookService, request),
-            container.resolve(UserRepository, request),
-        )
-
-    def authentication_service(request: Request) -> AuthenticationService:
-        return AuthenticationService(
-            container.resolve(UserRepository, request),
-            container.resolve(SessionService, request),
-        )
-
-    def registration_service(request: Request) -> RegistrationService:
-        return RegistrationService(
-            container.resolve(UserRepository, request),
-            container.resolve(VerificationRepository, request),
-            container.resolve(EmailSender, request),
-            container.resolve(WebhookService, request),
-        )
-
-    def verification_service(request: Request) -> VerificationService:
-        return VerificationService(
-            container.resolve(VerificationRepository, request),
-            container.resolve(UserRepository, request),
-            container.resolve(WebhookService, request),
-            container.resolve(EmailSender, request),
-        )
-
-    def profile_service(request: Request) -> ProfileService:
-        return ProfileService(
-            container.resolve(UserRepository, request),
-            container.resolve(WebhookService, request),
-            container.resolve(EmailSender, request),
-        )
-
-    def email_change_service(request: Request) -> EmailChangeService:
-        return EmailChangeService(
-            container.resolve(UserRepository, request),
-            container.resolve(EmailChangeRepository, request),
-            container.resolve(EmailSender, request),
-            container.resolve(WebhookService, request),
-        )
-
-    def invitation_service(request: Request) -> InvitationService:
-        return InvitationService(
-            container.resolve(UserRepository, request),
-            container.resolve(InvitationRepository, request),
-            container.resolve(EmailSender, request),
-            container.resolve(WebhookService, request),
-        )
-
-    def password_change_service(request: Request) -> PasswordChangeService:
-        return PasswordChangeService(
-            container.resolve(UserRepository, request),
-            container.resolve(SessionService, request),
-            container.resolve(EmailSender, request),
-        )
-
-    def rate_limit_service(request: Request) -> RateLimitService:
-        return RateLimitService(
-            container.resolve(RateLimitRepository, request),
-            dependencies.get_env(request),
-        )
-
-    container.bind(RateLimitRepository, _rate_limit_repository)
-    container.bind(RateLimitService, rate_limit_service)
-    container.bind(WebhookRepository, _webhook_repository)
-    container.bind(WebhookService, _webhook_service)
-    container.bind(UserRepository, _user_repository)
-    container.bind(SessionRepository, _session_repository)
-    container.bind(VerificationRepository, _verification_repository)
-    container.bind(EmailChangeRepository, _email_change_repository)
-    container.bind(InvitationRepository, _invitation_repository)
-    container.bind(EmailSender, _email_sender)
-    container.bind(AccessTokenService, _access_token_service)
-    container.bind(SessionService, session_service)
-    container.bind(AuthenticationService, authentication_service)
-    container.bind(RegistrationService, registration_service)
-    container.bind(VerificationService, verification_service)
-    container.bind(ProfileService, profile_service)
-    container.bind(EmailChangeService, email_change_service)
-    container.bind(InvitationService, invitation_service)
-    container.bind(PasswordChangeService, password_change_service)

@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any
 
 from auth_thavarshan_com.contracts.errors import (
     DuplicateEmailError,
-    DuplicateUsernameError,
     EmailDeliveryError,
     InvalidPasswordSetupTokenError,
     InvitationAlreadyAcceptedError,
@@ -19,19 +18,16 @@ from auth_thavarshan_com.core.passwords import (
     validate_password_strength,
 )
 from auth_thavarshan_com.core.time import add_seconds, to_iso, utc_now
-from auth_thavarshan_com.core.validation import (
-    RESERVED_USERNAMES,
-    is_unique_violation,
-    normalize_email,
-    username_base,
-    username_candidate,
-)
+from auth_thavarshan_com.core.validation import normalize_email
 from auth_thavarshan_com.security.tokens.constants import (
     INVITATION_TOKEN_SECONDS,
 )
 from auth_thavarshan_com.security.tokens.opaque import (
     generate_verification_token,
     hash_token,
+)
+from auth_thavarshan_com.services.user_creation import (
+    create_user_with_generated_username,
 )
 
 if TYPE_CHECKING:
@@ -76,7 +72,8 @@ class InvitationService:
         now = to_iso(now_dt)
         # The invitee cannot authenticate with this randomly generated value.
         password_hash = hash_password(generate_verification_token())
-        user_id = await self._create_user(
+        user_id = await create_user_with_generated_username(
+            self._users,
             first_name=first_name,
             last_name=last_name,
             email=normalized_email,
@@ -158,45 +155,3 @@ class InvitationService:
                     to_email=str(profile["email"]), kind="welcome"
                 )
         return user_id
-
-    async def _create_user(
-        self,
-        *,
-        first_name: str,
-        last_name: str,
-        email: str,
-        phone: str,
-        password_hash: str,
-        date_of_birth: str | None,
-        now: str,
-    ) -> str:
-        """Insert a user with the same generated-username rules as signup."""
-        base = username_base(first_name, last_name)
-        candidate = base
-        suffix = 2
-        while candidate in RESERVED_USERNAMES or (
-            await self._users.find_by_username(candidate) is not None
-        ):
-            candidate = username_candidate(base, suffix)
-            suffix += 1
-
-        for _attempt in range(100):
-            try:
-                return await self._users.create(
-                    first_name=first_name,
-                    last_name=last_name,
-                    username=candidate,
-                    email=email,
-                    phone=phone,
-                    password_hash=password_hash,
-                    date_of_birth=date_of_birth,
-                    now=now,
-                )
-            except Exception as exc:
-                if not is_unique_violation(exc):
-                    raise
-                if await self._users.find_by_email(email) is not None:
-                    raise DuplicateEmailError from exc
-                candidate = username_candidate(base, suffix)
-                suffix += 1
-        raise DuplicateUsernameError

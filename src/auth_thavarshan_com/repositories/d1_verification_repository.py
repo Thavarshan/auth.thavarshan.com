@@ -69,12 +69,18 @@ class D1VerificationRepository:
             ).bind(now, token_id, now),
             self._db.prepare(
                 "UPDATE users SET email_verified_at = ?, updated_at = ? "
-                "WHERE id = ? AND email_verified_at IS NULL"
-            ).bind(now, now, user_id),
+                "WHERE id = ? AND email_verified_at IS NULL AND EXISTS ("
+                "SELECT 1 FROM email_verification_tokens "
+                "WHERE id = ? AND user_id = ? AND used_at = ? "
+                "AND expires_at > ?)"
+            ).bind(now, now, user_id, token_id, user_id, now, now),
             self._db.prepare(
                 "UPDATE email_verification_tokens SET used_at = ? "
-                "WHERE user_id = ? AND used_at IS NULL"
-            ).bind(now, user_id),
+                "WHERE user_id = ? AND used_at IS NULL AND EXISTS ("
+                "SELECT 1 FROM email_verification_tokens "
+                "WHERE id = ? AND user_id = ? AND used_at = ? "
+                "AND expires_at > ?)"
+            ).bind(now, user_id, token_id, user_id, now, now),
         ]
         results = await execute_batch(self._db, statements)
 

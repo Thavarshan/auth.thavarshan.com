@@ -6,6 +6,9 @@ from typing import Any
 
 import httpx
 
+from auth_thavarshan_com.repositories.d1_verification_repository import (
+    D1VerificationRepository,
+)
 from auth_thavarshan_com.security.tokens import hash_token
 
 
@@ -102,3 +105,37 @@ async def test_verify_email_marks_user_verified(
         "SELECT email_verified_at FROM users"
     ).fetchone()
     assert row["email_verified_at"] is not None
+
+
+async def test_expired_token_race_does_not_verify_user_or_consume_other_tokens(
+    client: httpx.AsyncClient,
+    user_payload: dict[str, Any],
+    env: Any,
+) -> None:
+    """Reject a token that expires between lookup and the atomic consume."""
+    await client.post("/v1/register", json=user_payload)
+    token_row = env.DB.connection.execute(
+        "SELECT id, user_id FROM email_verification_tokens"
+    ).fetchone()
+    env.DB.connection.execute(
+        "UPDATE email_verification_tokens SET expires_at = ? WHERE id = ?",
+        ("2000-01-01T00:00:00Z", token_row["id"]),
+    )
+
+    consumed = await D1VerificationRepository(env.DB).consume(
+        token_id=token_row["id"],
+        user_id=token_row["user_id"],
+        now="2026-12-19T00:00:00Z",
+    )
+
+    assert consumed is False
+    user = env.DB.connection.execute(
+        "SELECT email_verified_at FROM users WHERE id = ?",
+        (token_row["user_id"],),
+    ).fetchone()
+    stored_token = env.DB.connection.execute(
+        "SELECT used_at FROM email_verification_tokens WHERE id = ?",
+        (token_row["id"],),
+    ).fetchone()
+    assert user["email_verified_at"] is None
+    assert stored_token["used_at"] is None

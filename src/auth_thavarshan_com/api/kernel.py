@@ -1,8 +1,4 @@
-"""Application bootstrap and request lifecycle middleware.
-
-The kernel configures FastAPI, exposes the service container to requests, and
-adds request identifiers and structured access logging.
-"""
+"""FastAPI bootstrap and request lifecycle middleware."""
 
 from __future__ import annotations
 
@@ -20,34 +16,30 @@ from auth_thavarshan_com.core.observability import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Sequence
 
-    from fastapi import Request, Response
+    from fastapi import APIRouter, Request, Response
 
-    from auth_thavarshan_com.api.container import ServiceContainer
-    from auth_thavarshan_com.api.dispatcher import RouteDispatcher
     from auth_thavarshan_com.api.errors import ErrorHandler
 
 
 class HttpKernel:
     """Configure the ASGI app and wrap requests with common lifecycle behavior.
 
-    Routes and exception translation are provided by dedicated adapters so the
-    kernel remains responsible for application-wide setup and request context.
+    It owns application-wide middleware and registers the supplied routers and
+    exception handlers.
     """
 
     def __init__(
         self,
         *,
-        container: ServiceContainer,
-        dispatcher: RouteDispatcher,
+        routers: Sequence[APIRouter],
         error_handler: ErrorHandler,
         title: str,
         version: str,
         logger: logging.Logger | None = None,
     ) -> None:
-        self._container = container
-        self._dispatcher = dispatcher
+        self._routers = tuple(routers)
         self._error_handler = error_handler
         self._title = title
         self._version = version
@@ -62,12 +54,11 @@ class HttpKernel:
             redoc_url=None,
             openapi_url=None,
         )
-        app.state.container = self._container
-        app.state.kernel = self
         app.middleware("http")(security_middleware)
         app.middleware("http")(self.handle)
         self._error_handler.register(app)
-        self._dispatcher.register(app)
+        for router in self._routers:
+            app.include_router(router)
 
         return app
 
@@ -83,7 +74,6 @@ class HttpKernel:
         """
         request_id = uuid.uuid4().hex
         request.state.request_id = request_id
-        request.scope["container"] = self._container
         set_request_id(request_id)
         started = time.perf_counter()
 

@@ -29,7 +29,7 @@ def apply_cors(response: Response, origin: str) -> None:
     headers["Vary"] = "Origin"
     headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
     headers["Access-Control-Allow-Methods"] = (
-        "GET, POST, PATCH, DELETE, OPTIONS"
+        "GET, POST, PUT, PATCH, DELETE, OPTIONS"
     )
     headers["Access-Control-Max-Age"] = "600"
 
@@ -74,7 +74,7 @@ async def security_middleware(request: Request, call_next: Any) -> Response:
         if too_large:
             return _payload_too_large()
 
-    if request.method in {"POST", "PUT", "PATCH"}:
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         body = bytearray()
         async for chunk in request.stream():
             body.extend(chunk)

@@ -32,6 +32,16 @@ class UserRepository(Protocol):
         """Fetch a user's public profile."""
         ...
 
+    async def list_public(
+        self,
+        *,
+        limit: int,
+        after_id: str | None = None,
+        email: str | None = None,
+    ) -> list[Mapping[str, Any]]:
+        """List public profiles in stable ID order, optionally by email."""
+        ...
+
     async def create(
         self,
         *,
@@ -59,6 +69,16 @@ class UserRepository(Protocol):
         The adapter must reject unknown field names rather than interpolating
         arbitrary keys into SQL.
         """
+        ...
+
+    async def update_admin_user(
+        self,
+        user_id: str,
+        updates: Mapping[str, str | bool | None],
+        *,
+        now: str,
+    ) -> Mapping[str, Any] | None:
+        """Update an allowlisted admin-managed profile and return it."""
         ...
 
     async def update_roles(
