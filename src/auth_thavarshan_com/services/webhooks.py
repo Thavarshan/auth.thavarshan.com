@@ -154,6 +154,10 @@ class WebhookService:
         """Attempt every due delivery once; return the delivered count."""
         current = now_dt or utc_now()
         now = to_iso(current)
+        rows = await self._webhooks.find_due(now=now, limit=limit)
+        if not rows:
+            return 0
+
         try:
             signing = key_set(env).signing
         except Exception as exc:
@@ -168,21 +172,16 @@ class WebhookService:
             )
             return 0
 
-        rows = await self._webhooks.find_due(now=now, limit=limit)
-        delivered = 0
-        if rows:
-            semaphore = asyncio.Semaphore(DELIVERY_CONCURRENCY)
+        semaphore = asyncio.Semaphore(DELIVERY_CONCURRENCY)
 
-            async def attempt_one(row: Mapping[str, Any]) -> bool:
-                async with semaphore:
-                    return await self._attempt(
-                        row, signing=signing, now_dt=current, now=now
-                    )
+        async def attempt_one(row: Mapping[str, Any]) -> bool:
+            async with semaphore:
+                return await self._attempt(
+                    row, signing=signing, now_dt=current, now=now
+                )
 
-            results = await asyncio.gather(*(attempt_one(r) for r in rows))
-            delivered = sum(1 for success in results if success)
-
-        return delivered
+        results = await asyncio.gather(*(attempt_one(r) for r in rows))
+        return sum(1 for success in results if success)
 
     async def _attempt(
         self,

@@ -554,3 +554,53 @@ async def test_concurrent_delivery_bounds(env: Any, monkeypatch: Any) -> None:
     assert delivered == 10
     assert concurrency_record["max"] > 1
     assert concurrency_record["max"] <= webhooks_module.DELIVERY_CONCURRENCY
+
+
+async def test_deliver_due_skips_key_resolution_when_idle(
+    env: Any, monkeypatch: Any
+) -> None:
+    """Idle webhook delivery runs without resolving cryptographic keys."""
+    from auth_thavarshan_com.repositories.d1_webhook_repository import (
+        D1WebhookRepository,
+    )
+
+    repo = D1WebhookRepository(env.DB)
+    service = webhooks_module.WebhookService(repo, urls=["https://test/hook"])
+
+    def _unexpected_key_set(_env: Any) -> Any:
+        raise AssertionError("key_set should not be called when idle")
+
+    monkeypatch.setattr(webhooks_module, "key_set", _unexpected_key_set)
+
+    delivered = await service.deliver_due(env)
+    assert delivered == 0
+
+
+async def test_deliver_due_handles_signing_key_error_when_rows_due(
+    env: Any, monkeypatch: Any
+) -> None:
+    """When rows are due but keys fail, delivery logs and returns 0."""
+    from auth_thavarshan_com.core.time import to_iso, utc_now
+    from auth_thavarshan_com.repositories.d1_webhook_repository import (
+        D1WebhookRepository,
+    )
+
+    now = to_iso(utc_now())
+    repo = D1WebhookRepository(env.DB)
+    await repo.enqueue(
+        delivery_id="del-key-fail",
+        event_id="evt-key-fail",
+        event_type="user.created",
+        url="https://test/hook",
+        payload="{}",
+        now=now,
+    )
+    service = webhooks_module.WebhookService(repo, urls=["https://test/hook"])
+
+    def _failing_key_set(_env: Any) -> Any:
+        raise RuntimeError("failed to load private key")
+
+    monkeypatch.setattr(webhooks_module, "key_set", _failing_key_set)
+
+    delivered = await service.deliver_due(env)
+    assert delivered == 0
