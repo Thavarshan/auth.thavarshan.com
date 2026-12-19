@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from auth_thavarshan_com import __version__
 from auth_thavarshan_com.api.errors import ErrorHandler
 from auth_thavarshan_com.api.kernel import HttpKernel
 from auth_thavarshan_com.api.routes import auth, health, jwks, profile, users
@@ -28,7 +29,7 @@ def create_app() -> FastAPI:
         ),
         error_handler=ErrorHandler(),
         title="auth.thavarshan.com",
-        version="1.1.1",
+        version=__version__,
     )
     return kernel.boot()
 
