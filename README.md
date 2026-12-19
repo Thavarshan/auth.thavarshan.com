@@ -139,8 +139,13 @@ public error responses.
    ```bash
    uv run pywrangler sync
    uv run pywrangler d1 migrations apply auth-thavarshan-com --local
-   uv run pywrangler dev
+   make dev
    ```
+
+   `make dev` shows output in the terminal and appends it to
+   `logs/worker-dev-YYYY-MM-DD.log`. The `logs/` directory is Git-ignored, and
+   newly created log files use owner-only permissions. Development logs can
+   contain verification and invitation URLs; do not share them.
 
 5. Verify the local Worker:
 

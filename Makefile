@@ -1,3 +1,6 @@
+SHELL := /bin/bash
+.SHELLFLAGS := -o pipefail -c
+
 .PHONY: install sync dev test lint format typecheck prose check db-create \
 	migrate-local migrate-remote secrets deploy clean
 
@@ -8,7 +11,9 @@ sync:
 	uv run pywrangler sync
 
 dev:
-	uv run pywrangler dev
+	@umask 077 && mkdir -p logs && \
+		uv run pywrangler dev 2>&1 | \
+		tee -a "logs/worker-dev-$$(date +%F).log"
 
 test:
 	uv run pytest
