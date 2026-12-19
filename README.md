@@ -450,12 +450,19 @@ so uptime monitors can detect dependency outages.
 Account lifecycle events are also delivered as Ed25519-signed webhooks
 (`user.created`, `user.verified`, `user.updated`, `user.deleted`,
 `session.revoked`) to the comma-separated `WEBHOOK_URLS` endpoints.
-Deliveries are persisted in a D1 outbox and sent by the per-minute cron
+Deliveries are persisted in a D1 outbox and sent by the webhook delivery cron
 handler with exponential-backoff retries (dead-lettered after 8
 attempts); consumers verify signatures with the JWKS public keys and
 dedupe on the payload event `id`. Welcome, profile-updated, and
 account-deleted emails are sent best-effort alongside the existing
 verification email.
+
+The every-minute cron trigger (`* * * * *`) is temporarily disabled in
+`wrangler.jsonc` because Python Worker scheduled invocations measured 26 ms
+CPU against the Workers Free 10 ms CPU limit. The handler and dispatch code
+remain intact, and outbox rows remain safely queued in D1 with
+`status = 'pending'`. To re-enable per-minute delivery (e.g. on Workers Paid),
+add `"* * * * *"` back to `triggers.crons` in `wrangler.jsonc`.
 
 A separate daily cron runs a bounded D1 retention cleanup at 03:00 UTC. It
 removes expired sessions after a 7-day replay-detection grace period, expired
