@@ -289,6 +289,7 @@ Validation errors may include a `fields` object.
 | `PATCH` | `/v1/me` | Bearer access token | Update the current user profile. |
 | `POST` | `/v1/me/email` | Bearer access token | Request a password-confirmed email change. |
 | `POST` | `/v1/me/email/confirm` | Email token in body | Confirm the new email address. |
+| `POST` | `/v1/me/password` | Bearer access token | Change password and revoke all tokens. |
 | `DELETE` | `/v1/me` | Bearer access token | Permanently delete the current user account. |
 | `GET` | `/.well-known/jwks.json` | None | Public JWKS for token verification. |
 
@@ -408,9 +409,9 @@ curl -X POST http://127.0.0.1:8787/v1/logout-all \
 - JWT header includes `kid`.
 - JWKS is public and cached for 5 minutes.
 - Access tokens contain no email, phone, name, username, or date of birth.
-- Logout-all and deactivation bump the user's token version, revoking
-  all outstanding access tokens at their next check (this service
-  re-reads the user per request). Consumers that only verify
+- Logout-all, password changes, and deactivation bump the user's token
+  version, revoking all outstanding access tokens at their next check
+  (this service re-reads the user per request). Consumers that only verify
   signatures locally keep working, but should call
   `POST /v1/introspect` for a definitive revocation answer. Single
   logout revokes only that refresh session.
@@ -518,8 +519,8 @@ uv run pytest
 
 Current local results:
 
-- `211 passed`
-- Coverage `93.91%` with a required minimum of `90%`
+- `214 passed`
+- Coverage `93.64%` with a required minimum of `90%`
 - Ruff checks pass
 - Ruff format check passes
 - Pyright reports `0 errors`

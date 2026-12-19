@@ -145,6 +145,16 @@ class D1UserRepository:
         )
         return int(row["token_version"]) if row is not None else 0
 
+    async def update_password_hash(
+        self, user_id: str, password_hash: str, *, now: str
+    ) -> None:
+        """Replace a user's password hash and update its modification time."""
+        await execute(
+            self._db,
+            "UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?",
+            (password_hash, now, user_id),
+        )
+
     async def record_login(self, user_id: str, now: str) -> None:
         """Set the last-login and updated timestamps after authentication."""
         await execute(

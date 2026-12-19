@@ -65,6 +65,12 @@ class UserRepository(Protocol):
         """Increment user access-token version; return the new version."""
         ...
 
+    async def update_password_hash(
+        self, user_id: str, password_hash: str, *, now: str
+    ) -> None:
+        """Replace the stored password hash for a user."""
+        ...
+
     async def record_login(self, user_id: str, now: str) -> None:
         """Record a successful login timestamp."""
         ...

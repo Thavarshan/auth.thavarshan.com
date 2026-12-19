@@ -20,6 +20,7 @@ from auth_thavarshan_com.contracts.protocols.user_repository import (
 from auth_thavarshan_com.services.access_tokens import AccessTokenService
 from auth_thavarshan_com.services.authentication import AuthenticationService
 from auth_thavarshan_com.services.email_changes import EmailChangeService
+from auth_thavarshan_com.services.password_changes import PasswordChangeService
 from auth_thavarshan_com.services.profile import ProfileService
 from auth_thavarshan_com.services.rate_limiting import RateLimitService
 from auth_thavarshan_com.services.registration import RegistrationService
@@ -111,6 +112,14 @@ def get_email_change_service(request: Request) -> EmailChangeService:
     )
 
 
+def get_password_change_service(request: Request) -> PasswordChangeService:
+    """Resolve the password-change service."""
+    return cast(
+        "PasswordChangeService",
+        get_container(request).resolve(PasswordChangeService, request),
+    )
+
+
 def get_user_repository(request: Request) -> UserRepository:
     """Resolve the user repository for this request."""
     return cast(
@@ -177,6 +186,9 @@ VerificationServiceDep = Annotated[
 ProfileServiceDep = Annotated[ProfileService, Depends(get_profile_service)]
 EmailChangeServiceDep = Annotated[
     EmailChangeService, Depends(get_email_change_service)
+]
+PasswordChangeServiceDep = Annotated[
+    PasswordChangeService, Depends(get_password_change_service)
 ]
 RateLimitServiceDep = Annotated[
     RateLimitService, Depends(get_rate_limit_service)

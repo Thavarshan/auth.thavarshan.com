@@ -13,6 +13,7 @@ from fastapi import APIRouter, Request, Response
 from auth_thavarshan_com.api.dependencies import (
     CurrentUser,
     EmailChangeServiceDep,
+    PasswordChangeServiceDep,
     ProfileServiceDep,
     RateLimitServiceDep,
 )
@@ -30,6 +31,7 @@ from auth_thavarshan_com.contracts.errors import (
 from auth_thavarshan_com.contracts.errors.api_error import ApiError
 from auth_thavarshan_com.contracts.models import (
     ChangeEmailRequest,
+    ChangePasswordRequest,
     ConfirmEmailChangeRequest,
     EmailChangeResponse,
     MessageResponse,
@@ -215,6 +217,55 @@ async def confirm_email_change(
             409, "email_in_use", "An account with this email already exists"
         ) from exc
     return MessageResponse(message="Email address updated")
+
+
+@router.post("/v1/me/password", status_code=204)
+async def change_password(
+    body: ChangePasswordRequest,
+    user_id: CurrentUser,
+    request: Request,
+    password_changes: PasswordChangeServiceDep,
+    rate_limiter: RateLimitServiceDep,
+) -> Response:
+    """Change the current password and revoke every outstanding token."""
+    cached = cast(
+        "dict[str, Any] | None", getattr(request.state, "current_user", None)
+    )
+    current_email = (
+        str(cached.get("email", "")) if isinstance(cached, dict) else ""
+    )
+    if current_email:
+        retry_after = await rate_limiter.check_login(
+            _client_ip(request), current_email
+        )
+        if retry_after is not None:
+            raise ApiError(
+                429,
+                "rate_limited",
+                "Too many attempts; please try again later",
+                headers={"Retry-After": str(retry_after)},
+            )
+    try:
+        await password_changes.change_password(
+            user_id,
+            current_password=body.current_password,
+            new_password=body.new_password,
+        )
+    except UserNotFoundError as exc:
+        raise ApiError(
+            401, "invalid_token", "Invalid or expired access token"
+        ) from exc
+    except InactiveAccountError as exc:
+        raise ApiError(403, "account_inactive", "Account is inactive") from exc
+    except InvalidCredentialsError as exc:
+        if current_email:
+            await rate_limiter.record_login_failure(current_email)
+        raise ApiError(
+            401, "invalid_credentials", "Invalid email or password"
+        ) from exc
+    if current_email:
+        await rate_limiter.record_login_success(current_email)
+    return Response(status_code=204)
 
 
 @router.delete("/v1/me", status_code=204)

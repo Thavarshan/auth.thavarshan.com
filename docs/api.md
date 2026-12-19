@@ -30,6 +30,7 @@ the [Usage Guide](usage.md) are the API contract.
 - [Current user](#current-user)
 - [Update current user](#update-current-user)
 - [Change email address](#change-email-address)
+- [Change password](#change-password)
 - [Delete current user](#delete-current-user)
 - [JWKS](#jwks)
 - [Data models](#data-models)
@@ -148,7 +149,7 @@ Validation errors include a `fields` array:
 | `200 OK`                    | Successful read or token operation.                       |
 | `201 Created`               | Registration succeeded.                                   |
 | `202 Accepted`              | Email-change request accepted; confirmation link sent.    |
-| `204 No Content`            | Logout or account deletion succeeded.                     |
+| `204 No Content`            | Logout, password change, or account deletion succeeded.    |
 | `400 Bad Request`           | Invalid verification token.                               |
 | `401 Unauthorized`          | Authentication or refresh failure.                        |
 | `403 Forbidden`             | Email not verified, account inactive, or admin protected. |
@@ -176,6 +177,7 @@ Validation errors include a `fields` array:
 | `PATCH`  | `/v1/me`            | Bearer access token   | `200` |
 | `POST`   | `/v1/me/email`      | Bearer access token   | `202` |
 | `POST`   | `/v1/me/email/confirm` | Email token in body | `200` |
+| `POST`   | `/v1/me/password`   | Bearer access token   | `204` |
 | `DELETE` | `/v1/me`            | Bearer access token   | `204` |
 | `GET`    | `/.well-known/jwks.json` | None                  | `200` |
 
@@ -623,7 +625,7 @@ outstanding access tokens at once — by:
 
 - `POST /v1/logout-all`
 - account deactivation (`is_active` set to `0`)
-- (future) password change
+- password change (`POST /v1/me/password`)
 
 Account deletion removes the user, which is equivalent. Tokens
 issued before versioning existed have no `ver` claim and read as
@@ -839,6 +841,49 @@ the current email unchanged.
 | `409`  | `email_in_use`              | Address became unavailable before confirmation. |
 | `429`  | `rate_limited`              | Verification attempt limit exceeded. |
 | `422`  | `validation_error`          | Missing or malformed token. |
+
+## Change password
+
+### `POST /v1/me/password`
+
+Change the authenticated user's password. The current password is required,
+and the new password follows the registration strength policy.
+
+**Authentication:** Bearer access token.
+
+**Request body:**
+
+| Field              | Type   | Required | Rules |
+| ------------------ | ------ | -------- | ----- |
+| `current_password` | string | Yes      | The account's current password. |
+| `new_password`     | string | Yes      | 12–128 characters, at least three of lowercase, uppercase, digits, or symbols; common passwords are rejected. |
+
+**Example request:**
+
+```bash
+curl -X POST https://auth.thavarshan.com/v1/me/password \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "{\"current_password\":\"$CURRENT_PASSWORD\",\"new_password\":\"$NEW_PASSWORD\"}"
+```
+
+**Success:** `204 No Content`
+
+**Errors:**
+
+| Status | Code                  | Cause |
+| ------ | --------------------- | ----- |
+| `401`  | `invalid_credentials` | Current password is incorrect; the response is generic. |
+| `401`  | `missing_token`       | Missing bearer access token. |
+| `401`  | `invalid_token`       | Access token is invalid or expired. |
+| `403`  | `account_inactive`    | Account is deactivated. |
+| `422`  | `validation_error`    | Invalid body or new password does not meet policy. |
+| `429`  | `rate_limited`        | Too many attempts from this IP or account; see `Retry-After`. |
+
+Every successful password change revokes all refresh sessions and bumps the
+token version, invalidating outstanding access tokens—including the token used
+for this request—on their next check. The client must sign in again. A
+best-effort security email is sent to the current email address.
 
 ## Delete current user
 
@@ -1290,7 +1335,6 @@ The following are not part of the v1 API:
 - SMS or phone verification.
 - MFA/TOTP.
 - OAuth or social login.
-- Password changes.
 - Admin or user-management endpoints.
 - Pagination or bulk listing.
 - Idempotency keys.

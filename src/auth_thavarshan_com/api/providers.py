@@ -48,6 +48,7 @@ from auth_thavarshan_com.repositories.d1_webhook_repository import (
 from auth_thavarshan_com.services.access_tokens import AccessTokenService
 from auth_thavarshan_com.services.authentication import AuthenticationService
 from auth_thavarshan_com.services.email_changes import EmailChangeService
+from auth_thavarshan_com.services.password_changes import PasswordChangeService
 from auth_thavarshan_com.services.profile import ProfileService
 from auth_thavarshan_com.services.rate_limiting import RateLimitService
 from auth_thavarshan_com.services.registration import RegistrationService
@@ -176,6 +177,13 @@ def register_services(container: ServiceContainer) -> None:
             container.resolve(WebhookService, request),
         )
 
+    def password_change_service(request: Request) -> PasswordChangeService:
+        return PasswordChangeService(
+            container.resolve(UserRepository, request),
+            container.resolve(SessionService, request),
+            container.resolve(EmailSender, request),
+        )
+
     def rate_limit_service(request: Request) -> RateLimitService:
         return RateLimitService(
             container.resolve(RateLimitRepository, request),
@@ -198,3 +206,4 @@ def register_services(container: ServiceContainer) -> None:
     container.bind(VerificationService, verification_service)
     container.bind(ProfileService, profile_service)
     container.bind(EmailChangeService, email_change_service)
+    container.bind(PasswordChangeService, password_change_service)

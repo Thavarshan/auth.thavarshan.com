@@ -17,6 +17,7 @@ For the endpoint-by-endpoint contract, see the [API Reference](api.md).
 - [Client integration](#client-integration)
 - [Email verification](#email-verification)
 - [Email address changes](#email-address-changes)
+- [Password changes](#password-changes)
 - [Token lifecycle](#token-lifecycle)
 - [CORS](#cors)
 - [Rate limiting](#rate-limiting)
@@ -470,6 +471,26 @@ Email-change tokens are single-use, expire after 24 hours, and are stored only
 as SHA-256 hashes. If the requested address is claimed before confirmation,
 confirmation returns `409 email_in_use` and preserves the existing email.
 
+## Password changes
+
+An authenticated client can call `POST /v1/me/password` with
+`current_password` and `new_password`. The current password is verified and
+the new password must meet the same strength policy as registration. Invalid
+current-password attempts return the generic `401 invalid_credentials` error
+and count against login rate limits.
+
+On success, the service stores the new Argon2id password hash, revokes every
+refresh session, and bumps the token version to invalidate all access tokens,
+including the one used for the request. The client must sign in again. A
+best-effort security email is sent to the account's current address.
+
+```bash
+curl -X POST https://auth.thavarshan.com/v1/me/password \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "{\"current_password\":\"$CURRENT_PASSWORD\",\"new_password\":\"$NEW_PASSWORD\"}"
+```
+
 ## Token lifecycle
 
 | Token | Format | Lifetime | Storage |
@@ -491,10 +512,12 @@ Access token claims:
 The JWT header includes `kid`. Access tokens contain no name, email, phone, or
 date of birth.
 
-Access tokens are stateless. The service does not check D1 for every access
-token. Logout and logout-all revoke refresh sessions; they do not invalidate
-already-issued access tokens. Keep the 15-minute lifetime short and protect
-refresh tokens carefully.
+This service checks the token version against D1 for authenticated requests.
+Logout-all, password changes, and deactivation bump that version and invalidate
+outstanding access tokens on their next check. Single-session logout only
+revokes the corresponding refresh session. Consumers that verify JWT
+signatures without checking revocation state should use `/v1/introspect` for a
+definitive answer.
 
 ## CORS
 
@@ -586,8 +609,8 @@ paths.
 
 Current local results:
 
-- `211 passed`
-- Coverage `93.91%` against a required minimum of `90%`
+- `214 passed`
+- Coverage `93.64%` against a required minimum of `90%`
 - Ruff lint and format checks pass
 - Pyright reports `0 errors`
 
@@ -783,7 +806,6 @@ The following are intentionally out of scope for v1:
 - SMS or phone verification.
 - MFA/TOTP.
 - OAuth or social login.
-- Password changes.
 - Admin/user-management API.
 - Pagination or bulk user listing.
 - Idempotency keys.

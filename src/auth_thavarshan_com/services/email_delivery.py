@@ -285,6 +285,13 @@ def _account_email_copy(
             "sessions and verification tokens.\n\nIf you did not request "
             "this, contact support as soon as possible."
         )
+    elif kind == "password_changed":
+        subject = "Your auth.thavarshan.com password was changed"
+        text = (
+            "Your account password was changed, and all active sessions "
+            "were signed out. If you did not make this change, contact "
+            "support immediately."
+        )
     else:
         raise ValueError(f"Unknown account email kind: {kind}")
     html = f"<p>{text.replace(chr(10) + chr(10), '</p><p>')}</p>"
@@ -298,7 +305,7 @@ async def send_account_email(
     kind: str,
     changed_fields: tuple[str, ...] = (),
 ) -> bool:
-    """Send a welcome/profile/deletion notice email.
+    """Send an account lifecycle or password-change notice email.
 
     Mirrors verification delivery semantics: development mode skips
     delivery and returns ``False``; missing production configuration

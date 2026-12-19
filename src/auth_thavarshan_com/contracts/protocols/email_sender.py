@@ -46,12 +46,12 @@ class EmailSender(Protocol):
         kind: str,
         changed_fields: tuple[str, ...] = (),
     ) -> bool:
-        """Send an account notice (welcome, profile updated, deleted).
+        """Send a welcome, profile, deletion, or password-change notice.
 
         Args:
             to_email: Recipient address.
-            kind: One of ``welcome``, ``profile_updated``, or
-                ``account_deleted``.
+            kind: One of ``welcome``, ``profile_updated``,
+                ``account_deleted``, or ``password_changed``.
             changed_fields: Profile fields a ``profile_updated``
                 notice should name.
 
