@@ -699,6 +699,9 @@ weak, but the account is still seeded.
 ### Health
 
 `GET /health` is a liveness check. It does not query D1.
+`GET /ready` is the readiness check for uptime monitors: it queries D1
+and, in production, verifies email delivery is configured, returning
+`503` when either fails.
 
 ### JWKS
 
@@ -709,7 +712,11 @@ It is cached for 5 minutes.
 
 Use Cloudflare observability and `wrangler tail` for production logs. Do not
 log passwords, JWTs, refresh tokens, or verification tokens. Development mode
-logs verification URLs by design; production mode does not.
+logs verification URLs by design; production mode does not. Security
+outcomes are emitted as named structured events (`auth.login_failed`,
+`auth.refresh_reuse_detected`, `email.delivery_failed`, and others; see
+the [API Reference](api.md#observability)) so failed-login spikes and
+refresh-token reuse can be counted and alerted on.
 
 ### D1 inspection
 

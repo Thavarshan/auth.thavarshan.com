@@ -14,6 +14,10 @@ from typing import TYPE_CHECKING
 from fastapi import FastAPI
 
 from auth_thavarshan_com.api.middleware import security_middleware
+from auth_thavarshan_com.core.observability import (
+    clear_request_id,
+    set_request_id,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -80,27 +84,42 @@ class HttpKernel:
         request_id = uuid.uuid4().hex
         request.state.request_id = request_id
         request.scope["container"] = self._container
+        set_request_id(request_id)
         started = time.perf_counter()
 
         try:
             response = await call_next(request)
-        except Exception:
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            self._logger.info(
+                "%s %s %s %.1fms",
+                request.method,
+                request.url.path,
+                response.status_code,
+                elapsed_ms,
+                extra={
+                    "request_id": request_id,
+                    "event": "http.request",
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status": response.status_code,
+                    "duration_ms": round(elapsed_ms, 1),
+                },
+            )
+            response.headers["X-Request-ID"] = request_id
+            return response
+        except Exception as exc:
             self._logger.exception(
                 "HTTP request failed: %s %s",
                 request.method,
                 request.url.path,
-                extra={"request_id": request_id},
+                extra={
+                    "request_id": request_id,
+                    "event": "http.request_failed",
+                    "method": request.method,
+                    "path": request.url.path,
+                    "error_type": type(exc).__name__,
+                },
             )
             raise
-
-        elapsed_ms = (time.perf_counter() - started) * 1000
-        self._logger.info(
-            "%s %s %s %.1fms",
-            request.method,
-            request.url.path,
-            response.status_code,
-            elapsed_ms,
-            extra={"request_id": request_id},
-        )
-        response.headers["X-Request-ID"] = request_id
-        return response
+        finally:
+            clear_request_id()

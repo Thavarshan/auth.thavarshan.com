@@ -94,8 +94,10 @@ class ErrorHandler:
             type(exc).__name__,
             extra={
                 "request_id": request_id,
+                "event": "http.unhandled_error",
                 "method": request.method,
                 "path": request.url.path,
+                "error_type": type(exc).__name__,
             },
             exc_info=exc,
         )

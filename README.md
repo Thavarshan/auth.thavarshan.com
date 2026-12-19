@@ -256,7 +256,8 @@ Validation errors may include a `fields` object.
 
 | Method | Path | Auth | Description |
 | --- | --- | --- | --- |
-| `GET` | `/health` | None | Health check. |
+| `GET` | `/health` | None | Liveness check (no dependency queries). |
+| `GET` | `/ready` | None | Readiness check: D1 query plus production email configuration. |
 | `POST` | `/v1/register` | None | Create a user and send verification email. |
 | `POST` | `/v1/verify-email` | None | Consume a verification token. |
 | `POST` | `/v1/login` | None | Authenticate and issue tokens. |
@@ -384,6 +385,22 @@ curl -X POST http://127.0.0.1:8787/v1/logout-all \
 - Access tokens cannot be revoked before expiry; logout revokes refresh
   sessions. Keep the 15-minute access-token lifetime short.
 
+## Observability
+
+`GET /health` is a dependency-free liveness probe. `GET /ready` runs a
+trivial D1 query and, in production, confirms email delivery is
+configured; it returns `503` with per-check status when either fails,
+so uptime monitors can detect dependency outages.
+
+Security-relevant outcomes are structured log events (queryable in
+Workers Logs or a Logpush export): `auth.login_succeeded`,
+`auth.login_failed` (by reason and email fingerprint), 
+`auth.refresh_reuse_detected`, `email.delivery_failed`,
+`readiness.check_failed`, plus `http.request` access lines — all
+carrying the request ID. Passwords, tokens, and verification URLs are
+never logged outside development. See the
+[API Reference](docs/api.md#observability) for the full event catalog.
+
 ## Security notes
 
 - Password hashing uses Argon2id with `time_cost=2`, `memory_cost=19456`,
@@ -461,8 +478,8 @@ uv run pytest
 
 Current local results:
 
-- `148 passed`
-- Coverage `97.81%` with a required minimum of `90%`
+- `163 passed`
+- Coverage `97.95%` with a required minimum of `90%`
 - Ruff checks pass
 - Ruff format check passes
 - Pyright reports `0 errors`

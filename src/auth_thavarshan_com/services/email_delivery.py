@@ -19,6 +19,7 @@ from auth_thavarshan_com.contracts.errors.email_delivery_error import (
     EmailDeliveryError,
 )
 from auth_thavarshan_com.core.environment import env_value
+from auth_thavarshan_com.core.observability import log_event
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +108,12 @@ async def send_verification_email(
         if is_development(env):
             logger.warning("Development email verification URL: %s", url)
             return False
+        log_event(
+            logger,
+            "email.delivery_failed",
+            level=logging.WARNING,
+            fields={"reason": "not_configured"},
+        )
         raise EmailDeliveryError("Email delivery is not configured")
 
     payload: dict[str, Any] = {
@@ -124,5 +131,14 @@ async def send_verification_email(
             "<p>If you did not create an account, ignore this message.</p>"
         ),
     }
-    await _post_resend(api_key, payload)
+    try:
+        await _post_resend(api_key, payload)
+    except EmailDeliveryError:
+        log_event(
+            logger,
+            "email.delivery_failed",
+            level=logging.WARNING,
+            fields={"reason": "transport_failed"},
+        )
+        raise
     return True

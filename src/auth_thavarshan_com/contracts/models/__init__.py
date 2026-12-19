@@ -6,6 +6,7 @@ from .health_response import HealthResponse
 from .login_request import LoginRequest
 from .logout_request import LogoutRequest
 from .message_response import MessageResponse
+from .ready_response import ReadyResponse
 from .refresh_request import RefreshRequest
 from .register_request import RegisterRequest
 from .register_response import RegisterResponse
@@ -19,6 +20,7 @@ __all__ = [
     "LoginRequest",
     "LogoutRequest",
     "MessageResponse",
+    "ReadyResponse",
     "RefreshRequest",
     "RegisterRequest",
     "RegisterResponse",

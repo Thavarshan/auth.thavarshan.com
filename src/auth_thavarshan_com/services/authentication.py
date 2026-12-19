@@ -6,6 +6,7 @@ lifecycle operations to their respective abstractions.
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 from auth_thavarshan_com.contracts.errors.email_not_verified_error import (
@@ -17,11 +18,17 @@ from auth_thavarshan_com.contracts.errors.inactive_account_error import (
 from auth_thavarshan_com.contracts.errors.invalid_credentials_error import (
     InvalidCredentialsError,
 )
+from auth_thavarshan_com.core.observability import (
+    email_fingerprint,
+    log_event,
+)
 from auth_thavarshan_com.core.passwords import (
     DUMMY_PASSWORD_HASH,
     verify_password,
 )
 from auth_thavarshan_com.core.time import to_iso, utc_now
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from auth_thavarshan_com.contracts.protocols.user_repository import (
@@ -50,15 +57,26 @@ class AuthenticationService:
         refresh session. Inactive and unverified accounts are rejected.
         """
         user = await self._users.find_by_email(email)
+        fingerprint = email_fingerprint(email)
 
         if user is None:
             verify_password(password, DUMMY_PASSWORD_HASH)
+            self._login_failed("unknown_account", fingerprint)
             raise InvalidCredentialsError
         if not verify_password(password, user["password_hash"]):
+            self._login_failed(
+                "bad_password", fingerprint, user_id=str(user["id"])
+            )
             raise InvalidCredentialsError
         if not int(user["is_active"]):
+            self._login_failed(
+                "account_inactive", fingerprint, user_id=str(user["id"])
+            )
             raise InactiveAccountError
         if user["email_verified_at"] is None:
+            self._login_failed(
+                "email_not_verified", fingerprint, user_id=str(user["id"])
+            )
             raise EmailNotVerifiedError
 
         user_id = str(user["id"])
@@ -67,4 +85,23 @@ class AuthenticationService:
         refresh_token = await self._sessions.start_session(
             user_id, now_dt=now_dt
         )
+        log_event(
+            logger,
+            "auth.login_succeeded",
+            fields={"user_id": user_id, "email_hash": fingerprint},
+        )
         return dict(user), refresh_token
+
+    @staticmethod
+    def _login_failed(
+        reason: str, fingerprint: str, *, user_id: str | None = None
+    ) -> None:
+        """Emit a queryable login-failure event without secrets or raw email."""
+        fields: dict[str, str | None] = {
+            "reason": reason,
+            "email_hash": fingerprint,
+            "user_id": user_id,
+        }
+        log_event(
+            logger, "auth.login_failed", level=logging.WARNING, fields=fields
+        )

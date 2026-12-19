@@ -6,6 +6,7 @@ SHA-256 hashes and persist session-family metadata for reuse detection.
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 from auth_thavarshan_com.contracts.errors.invalid_refresh_token_error import (
@@ -14,6 +15,7 @@ from auth_thavarshan_com.contracts.errors.invalid_refresh_token_error import (
 from auth_thavarshan_com.contracts.errors.refresh_token_reuse_error import (
     RefreshTokenReuseError,
 )
+from auth_thavarshan_com.core.observability import log_event
 from auth_thavarshan_com.core.time import add_seconds, to_iso, utc_now
 from auth_thavarshan_com.security.tokens.constants import REFRESH_TOKEN_SECONDS
 from auth_thavarshan_com.security.tokens.opaque import (
@@ -21,8 +23,12 @@ from auth_thavarshan_com.security.tokens.opaque import (
     hash_token,
 )
 
+logger = logging.getLogger(__name__)
+
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from datetime import datetime
+    from typing import Any
 
     from auth_thavarshan_com.contracts.protocols.session_repository import (
         SessionRepository,
@@ -72,6 +78,7 @@ class SessionService:
         family_id = str(session["family_id"])
         if session["revoked_at"] is not None:
             await self._sessions.revoke_family(family_id, now)
+            self._reuse_detected("revoked_token_reuse", session, family_id)
             raise RefreshTokenReuseError
         if str(session["expires_at"]) <= now:
             raise InvalidRefreshTokenError
@@ -90,9 +97,26 @@ class SessionService:
         )
         if not rotated:
             await self._sessions.revoke_family(family_id, now)
+            self._reuse_detected("rotation_race", session, family_id)
             raise RefreshTokenReuseError
 
         return user_id, new_token
+
+    @staticmethod
+    def _reuse_detected(
+        reason: str, session: Mapping[str, Any], family_id: str
+    ) -> None:
+        """Emit a queryable refresh-token reuse event (never the token)."""
+        log_event(
+            logger,
+            "auth.refresh_reuse_detected",
+            level=logging.WARNING,
+            fields={
+                "reason": reason,
+                "user_id": str(session["user_id"]),
+                "family_id": family_id,
+            },
+        )
 
     async def revoke_session(self, raw_token: str) -> None:
         """Revoke the matching active session, if one exists."""

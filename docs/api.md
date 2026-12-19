@@ -18,6 +18,7 @@ the [Usage Guide](usage.md) are the API contract.
 - [Errors](#errors)
 - [Endpoint summary](#endpoint-summary)
 - [Health](#health)
+- [Readiness](#readiness)
 - [Register](#register)
 - [Verify email](#verify-email)
 - [Login](#login)
@@ -31,6 +32,7 @@ the [Usage Guide](usage.md) are the API contract.
 - [Data models](#data-models)
 - [Validation rules](#validation-rules)
 - [Tokens](#tokens)
+- [Observability](#observability)
 - [Security headers](#security-headers)
 - [CORS](#cors)
 - [Rate limiting](#rate-limiting)
@@ -153,6 +155,7 @@ Validation errors include a `fields` array:
 | Method     | Path                       | Authentication        | Success |
 | ---------- | -------------------------- | --------------------- | ------- |
 | `GET`    | `/health`                | None                  | `200` |
+| `GET`    | `/ready`                 | None                  | `200` or `503` |
 | `POST`   | `/v1/register`      | None                  | `201` |
 | `POST`   | `/v1/verify-email`  | None                  | `200` |
 | `POST`   | `/v1/login`         | None                  | `200` |
@@ -187,7 +190,59 @@ Liveness check. Does not query D1.
 **Notes:**
 
 - This endpoint is suitable for uptime checks.
-- It does not prove that D1 or email delivery is configured.
+- It does not prove that D1 or email delivery is configured. Use
+  `/ready` for dependency checks.
+
+## Readiness
+
+### `GET /ready`
+
+Check that the dependencies requests need are available.
+
+**Authentication:** none.
+
+**Request body:** none.
+
+**Success:** `200 OK` when every check passes.
+
+```json
+{
+  "status": "ready",
+  "checks": {
+    "database": "ok",
+    "email": "ok"
+  }
+}
+```
+
+**Failure:** `503 Service Unavailable` when any check fails. The body
+uses the same shape with `status: "not_ready"` and the failing check
+marked `"error"`; it is not wrapped in the error envelope.
+
+```json
+{
+  "status": "not_ready",
+  "checks": {
+    "database": "error",
+    "email": "ok"
+  }
+}
+```
+
+**Checks:**
+
+| Check      | Pass condition                                                                 |
+| ---------- | ------------------------------------------------------------------------------ |
+| `database` | A trivial `SELECT 1` query against D1 succeeds.                                |
+| `email`    | In production (`ENVIRONMENT=production`), `RESEND_API_KEY` and `EMAIL_FROM` are configured. Outside production this check always passes. |
+
+**Notes:**
+
+- Point uptime monitors that should detect dependency outages at
+  `/ready`; keep `/health` for pure liveness.
+- Responses are not cached (`Cache-Control: no-store`).
+- Check failures are logged as `readiness.check_failed` events; no
+  configuration values are exposed in the response.
 
 ## Register
 
@@ -734,6 +789,13 @@ At least one field must be present.
 | ----------- | ------ | ------------------------------- |
 | `message` | string | Human-readable success message. |
 
+### `ReadyResponse`
+
+| Field      | Type                     | Description                                       |
+| ---------- | ------------------------ | ------------------------------------------------- |
+| `status`   | string                   | `"ready"` or `"not_ready"`.                       |
+| `checks`   | object                   | Per-check `"ok"`/`"error"` results by dependency. |
+
 ### `ErrorResponse`
 
 | Field             | Type            | Description                                      |
@@ -836,6 +898,38 @@ ID.
 - Stored as a SHA-256 hex hash.
 - Single-use.
 - Successful verification marks all unused tokens for the user as used.
+
+## Observability
+
+Security-relevant outcomes are emitted as structured log events with a
+stable event name as the message, so they can be counted, filtered, and
+alerted on in Workers Logs (or a Logpush export) without a scrape
+endpoint. Every event carries the request ID (`request_id`) of the
+request that produced it, matching the `X-Request-ID` response header
+and the `http.request` access-log line.
+
+| Event                        | Level   | Fields                                             | Meaning                                              |
+| ---------------------------- | ------- | -------------------------------------------------- | ---------------------------------------------------- |
+| `http.request`               | info    | `method`, `path`, `status`, `duration_ms`          | One access-log line per request.                     |
+| `http.request_failed`      | error   | `method`, `path`, `error_type`                     | Unhandled exception while handling a request.        |
+| `http.unhandled_error`     | error   | `method`, `path`, `error_type`                     | Unhandled exception rendered as `500`.               |
+| `auth.login_succeeded`       | info    | `user_id`, `email_hash`                            | Login issued a token pair.                           |
+| `auth.login_failed`          | warning | `reason`, `email_hash`, `user_id` (when known)     | `unknown_account`, `bad_password`, `account_inactive`, or `email_not_verified`. |
+| `auth.refresh_reuse_detected` | warning | `reason`, `user_id`, `family_id`                  | Revoked refresh token reused or rotation race; the session family was revoked. |
+| `email.delivery_failed`      | warning | `reason`                                           | `not_configured` (production credentials missing) or `transport_failed`. |
+| `readiness.check_failed`     | warning | `check`, `error_type`                              | A `/ready` dependency check failed.                  |
+
+Notes:
+
+- `email_hash` is a SHA-256 fingerprint of the normalized email, so
+  repeated failures against one account are groupable without storing
+  the raw address.
+- Passwords, access/refresh/verification tokens, and verification URLs
+  are never logged outside development. The development-mode
+  verification URL log remains the only exception.
+- To count events in Workers Logs, filter on the event name (for
+  example message contains `auth.login_failed`) and group by
+  `reason` or `email_hash`.
 
 ## Security headers
 
