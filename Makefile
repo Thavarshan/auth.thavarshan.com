@@ -24,14 +24,16 @@ typecheck:
 	uv run pyright
 
 prose:
-	vale src tests
+	vale sync
+	vale README.md docs src tests
 
 check:
 	uv run python -m compileall -q src tests
 	uv run ruff check .
 	uv run ruff format --check .
 	uv run interrogate src
-	vale src tests
+	vale sync
+	vale README.md docs src tests
 	uv run pyright
 	uv run pytest
 

@@ -39,8 +39,8 @@ request.
 - Separate logical sections and steps with clean vertical blank lines.
 - Keep related assignments or calculations visually unified, while separating
   validation, preparation, execution, and return blocks.
-- Maintain clear vertical rhythm so functions can be scanned and understood at a
-  glance.
+- Maintain clear vertical rhythm so readers can scan and understand functions
+  quickly.
 
 ---
 
@@ -56,18 +56,16 @@ request.
 
 ## 5. ASD-STE100 Plain Language Standards
 
-All docstrings, inline comments, and technical documentation adhere to the
-principles of **ASD-STE100 (Simplified Technical English)** for clarity and
-accessibility:
+Use **ASD-STE100 (Simplified Technical English)** in docstrings, inline
+comments, and technical documentation. This improves clarity and accessibility.
 
-- **Short, direct sentences**: Limit sentences to 20 words for instructions and
-  25 words for descriptions.
+- **Short, direct sentences**: Limit every sentence to 20 words.
 - **Active voice and present tense**: Write "The service hashes the password"
-  rather than "Passwords are hashed by the service".
+  rather than using passive voice.
 - **One thought per sentence**: Break compound and run-on sentences into
   distinct statements.
-- **Specific terminology**: Avoid vague qualifiers and weak words (such as
-  "obviously", "basically", "roughly", "very").
+- **Specific terminology**: Avoid vague qualifiers and words that add no
+  useful meaning.
 - **Clear instructions**: Use imperative verbs for steps ("Validate the email",
   "Return the token").
 
@@ -88,7 +86,7 @@ accessibility:
 
 - Pyright runs in **strict mode** (`typeCheckingMode = "strict"`) across both
   `src` and `tests`.
-- No loose type suppressions (`reportUnknownArgumentType`,
-  `reportUnknownMemberType`, etc.) are permitted in tests.
-- Every function parameter, return type, and class attribute carries explicit
-  type annotations.
+- Do not add loose type suppressions (`reportUnknownArgumentType`,
+  `reportUnknownMemberType`, etc.) to tests.
+- Add explicit type annotations to every function parameter, return type, and
+  class attribute.

@@ -28,7 +28,7 @@ def create_app() -> FastAPI:
         ),
         error_handler=ErrorHandler(),
         title="auth.thavarshan.com",
-        version="1.2.0",
+        version="1.3.0",
     )
     return kernel.boot()
 
