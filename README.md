@@ -57,7 +57,8 @@ email protocols, and D1 access uses parameterized prepared statements.
 │   ├── 0006_token_version.sql
 │   ├── 0007_email_changes.sql
 │   ├── 0008_invitations.sql
-│   └── 0009_roles.sql
+│   ├── 0009_roles.sql
+│   └── 0010_maintenance_indexes.sql
 ├── pyproject.toml
 ├── scripts/
 │   └── seed_admin.py
@@ -456,6 +457,13 @@ dedupe on the payload event `id`. Welcome, profile-updated, and
 account-deleted emails are sent best-effort alongside the existing
 verification email.
 
+A separate daily cron runs a bounded D1 retention cleanup at 03:00 UTC. It
+removes expired sessions after a 7-day replay-detection grace period, expired
+verification and email-change records after 7 days, accepted invitations after
+30 days, stale rate-limit windows, and dead webhook deliveries after 90 days.
+Pending invitations remain available for resend. Delivered webhooks are
+retained for 14 days. Cleanup processes at most 500 rows per table per run.
+
 Security-relevant outcomes are structured log events (queryable in
 Workers Logs or a Logpush export): `auth.login_succeeded`,
 `auth.login_failed` (by reason and email fingerprint), 
@@ -542,8 +550,8 @@ uv run pytest
 
 Current local results:
 
-- `233 passed`
-- Coverage `91.44%` with a required minimum of `90%`
+- `236 passed`
+- Coverage `91.49%` with a required minimum of `90%`
 - Ruff checks pass
 - Ruff format check passes
 - Pyright reports `0 errors`

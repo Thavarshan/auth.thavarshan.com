@@ -56,7 +56,3 @@ class WebhookRepository(Protocol):
     ) -> None:
         """Record a delivery that exhausted its retries."""
         ...
-
-    async def purge_delivered(self, *, before: str, limit: int = 500) -> int:
-        """Delete delivered rows older than ``before`` and return the count."""
-        ...

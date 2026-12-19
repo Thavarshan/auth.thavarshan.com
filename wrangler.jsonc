@@ -10,7 +10,7 @@
     "enabled": true
   },
   "triggers": {
-    "crons": ["* * * * *"]
+    "crons": ["* * * * *", "0 3 * * *"]
   },
   "d1_databases": [
     {

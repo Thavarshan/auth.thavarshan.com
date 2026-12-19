@@ -48,7 +48,6 @@ BASE_DELAY_SECONDS = 60
 MAX_DELAY_SECONDS = 24 * 60 * 60
 DELIVERY_BATCH_SIZE = 25
 DELIVERY_CONCURRENCY = 5
-RETENTION_DAYS = 14
 SIGNATURE_HEADER = "Auth-Webhook-Signature"
 
 
@@ -182,17 +181,6 @@ class WebhookService:
 
             results = await asyncio.gather(*(attempt_one(r) for r in rows))
             delivered = sum(1 for success in results if success)
-
-        cutoff = to_iso(add_seconds(current, -RETENTION_DAYS * 24 * 60 * 60))
-        try:
-            await self._webhooks.purge_delivered(before=cutoff)
-        except Exception as exc:
-            log_event(
-                logger,
-                "webhook.purge_failed",
-                level=logging.WARNING,
-                fields={"error_type": type(exc).__name__},
-            )
 
         return delivered
 

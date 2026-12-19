@@ -437,10 +437,10 @@ async def test_refresh_reuse_emits_session_revoked_family(
     assert data["reason"] == "revoked_token_reuse"
 
 
-async def test_deliver_due_purges_delivered_older_than_retention(
+async def test_deliver_due_leaves_retention_cleanup_to_daily_cron(
     env: Any, monkeypatch: Any
 ) -> None:
-    """Delivered webhook records older than 14 days are purged."""
+    """Per-minute delivery does not spend its D1 write budget on purging."""
     from datetime import datetime
 
     from auth_thavarshan_com.core.time import to_iso
@@ -507,7 +507,7 @@ async def test_deliver_due_purges_delivered_older_than_retention(
     await service.deliver_due(env, now_dt=now_dt)
 
     remaining_ids = {r["id"] for r in _deliveries(env)}
-    assert "old-del" not in remaining_ids
+    assert "old-del" in remaining_ids
     assert "rec-del" in remaining_ids
     assert "old-dead" in remaining_ids
 

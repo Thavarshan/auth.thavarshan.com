@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from auth_thavarshan_com.db.d1 import execute, fetch_all, result_changes
+from auth_thavarshan_com.db.d1 import execute, fetch_all
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -89,16 +89,3 @@ class D1WebhookRepository:
             " last_error = ?, updated_at = ? WHERE id = ?",
             (attempts, error, now, delivery_id),
         )
-
-    async def purge_delivered(self, *, before: str, limit: int = 500) -> int:
-        """Delete delivered rows older than ``before``."""
-        result = await execute(
-            self._db,
-            "DELETE FROM webhook_deliveries WHERE id IN ("
-            " SELECT id FROM webhook_deliveries"
-            " WHERE status = 'delivered' AND delivered_at < ?"
-            " LIMIT ?"
-            ")",
-            (before, limit),
-        )
-        return result_changes(result)

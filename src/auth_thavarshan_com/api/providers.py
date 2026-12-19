@@ -7,7 +7,8 @@
 from __future__ import annotations
 
 import logging
-from typing import Annotated, Any
+from collections.abc import Mapping
+from typing import Annotated, Any, cast
 
 from fastapi import Depends, Request
 
@@ -40,6 +41,9 @@ from auth_thavarshan_com.repositories.d1_email_change_repository import (
 from auth_thavarshan_com.repositories.d1_invitation_repository import (
     D1InvitationRepository,
 )
+from auth_thavarshan_com.repositories.d1_maintenance_repository import (
+    D1MaintenanceRepository,
+)
 from auth_thavarshan_com.repositories.d1_rate_limit_repository import (
     D1RateLimitRepository,
 )
@@ -55,6 +59,9 @@ from auth_thavarshan_com.repositories.d1_webhook_repository import (
 )
 from auth_thavarshan_com.services.access_tokens import AccessTokenService
 from auth_thavarshan_com.services.authentication import AuthenticationService
+from auth_thavarshan_com.services.database_maintenance import (
+    DatabaseMaintenanceService,
+)
 from auth_thavarshan_com.services.email_changes import EmailChangeService
 from auth_thavarshan_com.services.invitations import InvitationService
 from auth_thavarshan_com.services.password_changes import PasswordChangeService
@@ -259,9 +266,28 @@ VerificationServiceDep = Annotated[
 
 async def run_webhook_delivery(env: Any) -> None:
     """Deliver due webhooks; invoked by the Worker's scheduled handler."""
-    db = getattr(env, "DB", None)
+    db = _database_binding(env)
     if db is None:
         logger.error("Webhook delivery skipped: D1 binding DB is unavailable")
         return
     service = WebhookService(D1WebhookRepository(db), urls=webhook_urls(env))
     await service.deliver_due(env)
+
+
+async def run_database_cleanup(env: Any) -> None:
+    """Run one bounded D1 retention-cleanup batch from the daily cron."""
+    db = _database_binding(env)
+    if db is None:
+        logger.error("D1 cleanup skipped: binding DB is unavailable")
+        return
+    service = DatabaseMaintenanceService(D1MaintenanceRepository(db), env)
+    await service.cleanup()
+
+
+def _database_binding(env: Any) -> Any:
+    """Return the D1 binding from Worker attribute or mapping environments."""
+    db = cast("Any", getattr(env, "DB", None))
+    if db is None and isinstance(env, Mapping):
+        mapping = cast("Mapping[str, Any]", env)
+        db = mapping.get("DB")
+    return db
