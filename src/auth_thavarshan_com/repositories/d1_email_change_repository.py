@@ -22,6 +22,7 @@ class D1EmailChangeRepository:
     """Persist email-change requests using Cloudflare D1."""
 
     def __init__(self, db: Database) -> None:
+        """Store the D1 binding used by this repository."""
         self._db = db
 
     async def create(

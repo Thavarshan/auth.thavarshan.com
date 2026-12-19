@@ -1,8 +1,8 @@
 """Argon2id password hashing and password-strength validation.
 
-Passwords are hashed with Argon2id using parameters that fit the Cloudflare
-Worker CPU and memory budget. The dummy hash below allows login failures for
-unknown accounts to spend roughly the same work as failures for known accounts.
+Argon2id hashes passwords with parameters that fit the Cloudflare Worker CPU
+and memory budget. The dummy hash below handles login failures for unknown
+accounts. It uses roughly the same work as a failure for a known account.
 """
 
 from __future__ import annotations

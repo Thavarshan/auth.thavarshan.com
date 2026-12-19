@@ -1,8 +1,8 @@
 """Account creation and the initial email-verification workflow.
 
 Registration coordinates user persistence, one-time token storage, and email
-delivery. If token persistence or configured delivery fails, the new user is
-removed so a partially completed registration is not left behind.
+delivery. Token persistence or configured delivery can fail.
+If either fails, registration removes the new user.
 """
 
 from __future__ import annotations
@@ -54,6 +54,7 @@ class RegistrationService:
         email_sender: EmailSender,
         webhooks: WebhookService | None = None,
     ) -> None:
+        """Connect user creation, verification, email, and optional webhooks."""
         self._users = users
         self._verifications = verifications
         self._email_sender = email_sender

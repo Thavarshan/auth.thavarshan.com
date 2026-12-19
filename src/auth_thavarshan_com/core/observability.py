@@ -1,13 +1,12 @@
 """Structured, queryable observability events.
 
-Security-relevant outcomes (login success/failure, refresh-token reuse,
-email delivery failures, readiness failures) are emitted as stable named
-log events instead of free-form messages so they can be counted and
-alerted on from Workers Logs or a log export. Fields are deliberately
-limited to identifiers and fingerprints: raw emails, passwords, and
-tokens are never logged. The current request id is carried in a
-context variable so service-layer events join up with the access log
-line for the same request.
+Named log events report security outcomes, such as login failures and
+refresh-token reuse. They also report email delivery and readiness failures.
+Workers Logs or log exports can count and alert on these events.
+Fields contain identifiers and fingerprints only.
+The logger never records raw emails, passwords, or tokens.
+A context variable stores the current request ID.
+Service events use it to match the access log line for that request.
 """
 
 from __future__ import annotations

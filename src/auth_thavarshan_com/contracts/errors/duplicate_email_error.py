@@ -6,6 +6,6 @@ from __future__ import annotations
 class DuplicateEmailError(Exception):
     """Raised when registration uses an email address already in use.
 
-    The service checks first for a friendly error, then relies on the database
-    unique constraint to close the race between concurrent registrations.
+    The service checks first and returns a friendly error.
+    The database constraint handles races between concurrent registrations.
     """

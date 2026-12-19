@@ -44,6 +44,7 @@ class DatabaseMaintenanceService:
     """Apply retention policy without touching active accounts or tokens."""
 
     def __init__(self, repository: MaintenanceRepository, env: Any) -> None:
+        """Connect the cleanup repository to Worker configuration."""
         self._repository = repository
         self._env = env
 

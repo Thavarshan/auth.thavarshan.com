@@ -319,6 +319,7 @@ def test_resend_stdlib_handles_success_and_failure(
 
     class FakeResponse:
         def __init__(self, status: int) -> None:
+            """Create a response with the given status code."""
             self.status = status
 
         def __enter__(self) -> FakeResponse:
@@ -327,17 +328,16 @@ def test_resend_stdlib_handles_success_and_failure(
         def __exit__(self, *args: Any) -> None:
             return None
 
-    monkeypatch.setattr(
-        email_module,
-        "urlopen",
-        lambda request, timeout: FakeResponse(200),
-    )
+    def successful_urlopen(request: Any, timeout: float) -> FakeResponse:
+        return FakeResponse(200)
+
+    monkeypatch.setattr(email_module, "urlopen", successful_urlopen)
     email_module._post_resend_stdlib("re_test", {"to": []})
-    monkeypatch.setattr(
-        email_module,
-        "urlopen",
-        lambda request, timeout: FakeResponse(500),
-    )
+
+    def failing_urlopen(request: Any, timeout: float) -> FakeResponse:
+        return FakeResponse(500)
+
+    monkeypatch.setattr(email_module, "urlopen", failing_urlopen)
     with pytest.raises(email_module.EmailDeliveryError):
         email_module._post_resend_stdlib("re_test", {"to": []})
 
@@ -378,10 +378,13 @@ async def test_post_resend_wraps_workers_fetch_errors(
     async def failing_fetch(*args: Any, **kwargs: Any) -> Any:
         raise OSError("network down")
 
+    def fake_import_module(name: str) -> SimpleNamespace:
+        return SimpleNamespace(fetch=failing_fetch)
+
     monkeypatch.setattr(
         email_module.importlib,
         "import_module",
-        lambda name: SimpleNamespace(fetch=failing_fetch),
+        fake_import_module,
     )
     with pytest.raises(email_module.EmailDeliveryError):
         await email_module._post_resend("re_test", {"to": []})

@@ -16,8 +16,8 @@ if TYPE_CHECKING:
 class SigningKey:
     """The active Ed25519 signing key and its identifier.
 
-    The key ID is written into the JWT header so verifiers can select the
-    matching public key without trying every configured key.
+    The JWT header contains the key ID.
+    Verifiers use it to select the matching public key.
     """
 
     kid: str

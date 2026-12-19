@@ -355,10 +355,9 @@ curl -X POST https://auth.thavarshan.com/v1/register \
   is logged instead of sent.
 - Phone numbers are stored but not verified. `phone_verified_at` remains
   `null`.
-- A unique `username` is generated from the name (slug of first and last
-  name, with a `-2`, `-3`, ... suffix on collision) and returned in the
-  user profile. It is not accepted at registration; change it with
-  `PATCH /v1/me`.
+- Registration generates a unique `username` from the first and last names.
+  It adds a numeric suffix after a collision. The profile returns the username.
+  Use `PATCH /v1/me` to change it.
 - There is no resend-verification endpoint in v1.
 
 ## Invitations
@@ -666,10 +665,9 @@ curl -X POST https://auth.thavarshan.com/v1/logout \
 - Logout is idempotent.
 - Well-formed unknown, expired, or already revoked tokens still return `204`.
 - Only the session family identified by the token is affected.
-- The access token issued alongside this session is not individually
-  revoked; it remains usable until expiry or a version bump (see
-  [Token revocation](#token-revocation)). Use logout-all to sign out
-  everywhere.
+- Logout does not revoke the paired access token. It remains usable until
+  expiry or a token version change. See [Token revocation](#token-revocation).
+  Use logout-all to sign out everywhere.
 
 ## Logout all sessions
 
@@ -742,10 +740,10 @@ curl -X POST https://auth.thavarshan.com/v1/introspect \
 }
 ```
 
-`active` is `false` (identity fields `null`) for expired, badly
-signed, revoked, or malformed tokens, and for tokens whose account no
-longer exists or is deactivated. Signature and expiry are checked
-statelessly first, so malformed tokens cost no database read.
+`active` is `false` (identity fields `null`) for expired, badly signed,
+revoked, or malformed tokens. It is also `false` if the account no longer
+exists or is deactivated. The service checks signatures and expiry first.
+Malformed tokens need no database read.
 
 **Errors:**
 
@@ -770,14 +768,14 @@ Account deletion removes the user, which is equivalent. Tokens
 issued before versioning existed have no `ver` claim and read as
 version 0.
 
-Bound: this service checks the version against D1 on every
-authenticated request, so revocation takes effect on the next
-request. Consumers that only verify signatures locally keep working
-unchanged, but their tokens stay usable until expiry unless they
-also check revocation — call `POST /v1/introspect` for a definitive
-answer, or track the `session.revoked` webhook (`scope: "all"`)
-against the token's `ver` claim. Single-session logout does not bump
-the version; use logout-all for global sign-out.
+Bound: this service checks the version against D1 on every authenticated
+request. Revocation therefore takes effect on the next request.
+Consumers that verify signatures locally continue to work.
+Their tokens remain usable until expiry unless they also check revocation.
+Call `POST /v1/introspect` for a definitive answer.
+You can also track the `session.revoked` webhook (`scope: "all"`) against
+the token's `ver` claim. Single-session logout does not bump the version.
+Use logout-all for global sign-out.
 
 ## Current user
 
@@ -936,8 +934,8 @@ receive `403 admin_required`.
 ### `GET /v1/users`
 
 List users, including inactive users. Results use forward-only keyset
-pagination in ascending lexicographic `id` order, providing a deterministic
-order without offset shifts when records are inserted or removed.
+pagination in ascending lexicographic `id` order. This provides a
+deterministic order without offset shifts when records change.
 
 **Query parameters:**
 
@@ -947,9 +945,8 @@ order without offset shifts when records are inserted or removed.
 | `cursor` | UUID | none | Pass the previous response's `next_cursor` to continue after that user ID. |
 | `email` | string | none | Exact email match, validated and normalized case-insensitively. |
 
-The cursor is a position, not a snapshot: users inserted with IDs before the
-cursor will not appear in later pages. An email-filtered result uses the same
-page format.
+The cursor marks a position, not a snapshot. Later pages omit users inserted
+before that cursor. Email-filtered results use the same page format.
 
 **Success:** `200 OK`
 
@@ -1003,10 +1000,10 @@ Profile fields use the same validation and normalization as `PATCH /v1/me`.
 | `is_admin` | boolean | Optional; `true` promotes a user to permanent admin status. Existing admins cannot be demoted. |
 
 Email, password, and roles cannot be changed through this endpoint. Use
-`PUT /v1/users/{user_id}/roles` to assign roles. Once promoted, an admin cannot
-be demoted, deactivated, or deleted. Deactivation increments `token_version`,
-immediately invalidating existing access tokens at this service; login is
-blocked and refresh tokens are rejected while the account is inactive.
+`PUT /v1/users/{user_id}/roles` to assign roles. Promotion is permanent.
+An admin cannot be demoted, deactivated, or deleted. Deactivation increments
+`token_version` and immediately invalidates access tokens at this service.
+The service blocks login and rejects refresh tokens while the account is inactive.
 Reactivation does not restore old access tokens.
 
 **Success:** `200 OK`, with the updated `UserResponse`.
@@ -1085,9 +1082,9 @@ request for this account and invalidates its token. In development,
 
 ### `POST /v1/me/email/confirm`
 
-Confirm the change using the one-time token sent to the new address. This
-endpoint does not require a bearer token; possession of the high-entropy token
-is the proof of access to that address.
+Confirm the change with the one-time token sent to the new address.
+This endpoint does not require a bearer token.
+Possession of the high-entropy token proves access to that address.
 
 **Request body:**
 
@@ -1110,10 +1107,10 @@ curl -X POST https://auth.thavarshan.com/v1/me/email/confirm \
 ```
 
 Tokens are SHA-256 hashed at rest, expire after 24 hours, and are single-use.
-The email address and `email_verified_at` are updated together only after
-confirmation. The address is checked again at confirmation; if another account
-claimed it in the meantime, the request returns `409 email_in_use` and leaves
-the current email unchanged.
+The service updates the email address and `email_verified_at` after confirmation.
+It checks the address again at confirmation.
+If another account claimed it, the request returns `409 email_in_use`.
+The service leaves the current email unchanged.
 
 | Status | Code                        | Cause |
 | ------ | --------------------------- | ----- |
@@ -1160,10 +1157,10 @@ curl -X POST https://auth.thavarshan.com/v1/me/password \
 | `422`  | `validation_error`    | Invalid body or new password does not meet policy. |
 | `429`  | `rate_limited`        | Too many attempts from this IP or account; see `Retry-After`. |
 
-Every successful password change revokes all refresh sessions and bumps the
-token version, invalidating outstanding access tokens—including the token used
-for this request—on their next check. The client must sign in again. A
-best-effort security email is sent to the current email address.
+Each successful password change revokes all refresh sessions and bumps the
+token version. This invalidates outstanding access tokens on their next check,
+including the token used for this request. The client must sign in again.
+The service sends a best-effort security email to the current address.
 
 ## Delete current user
 
@@ -1428,11 +1425,10 @@ demoted.
 | `roles` | Snapshot of the user's assigned roles at issuance; `[]` when none are assigned. |
 
 Access tokens contain no personally identifiable information beyond the user
-ID. Tokens issued before the roles claim was introduced may omit it; consumers
-should treat a missing claim as an empty role list. Role assignment increments
-`ver`: this service and `/v1/introspect` reject the old token, while consumers
-that verify signatures offline can continue seeing the old role snapshot until
-the token expires.
+ID. Older tokens may omit the roles claim. Treat a missing claim as an empty
+role list. Role assignment increments `ver`.
+This service and `/v1/introspect` reject the old token.
+Offline signature checks can accept its old role snapshot until expiry.
 
 ### Refresh token
 
@@ -1453,12 +1449,12 @@ the token expires.
 
 ## Observability
 
-Security-relevant outcomes are emitted as structured log events with a
-stable event name as the message, so they can be counted, filtered, and
-alerted on in Workers Logs (or a Logpush export) without a scrape
-endpoint. Every event carries the request ID (`request_id`) of the
-request that produced it, matching the `X-Request-ID` response header
-and the `http.request` access-log line.
+Structured log events report security-relevant outcomes.
+Each event uses a stable name as its message.
+Workers Logs and Logpush can count, filter, and alert on these events.
+No scrape endpoint is required.
+Each event carries the request ID (`request_id`) of its request.
+The ID matches the `X-Request-ID` response header and `http.request` access log.
 
 | Event                        | Level   | Fields                                             | Meaning                                              |
 | ---------------------------- | ------- | -------------------------------------------------- | ---------------------------------------------------- |
@@ -1473,9 +1469,8 @@ and the `http.request` access-log line.
 
 Notes:
 
-- `email_hash` is a SHA-256 fingerprint of the normalized email, so
-  repeated failures against one account are groupable without storing
-  the raw address.
+- `email_hash` is a SHA-256 fingerprint of the normalized email.
+  It groups repeated failures without storing the raw address.
 - Passwords, access/refresh/verification tokens, and verification URLs
   are never logged outside development. The development-mode
   verification URL log remains the only exception.
@@ -1485,10 +1480,10 @@ Notes:
 
 ## Webhooks
 
-Account lifecycle events are delivered to configured consumer endpoints
-as signed HTTP POSTs. Delivery is asynchronous and at-least-once via a
-D1 outbox: events are persisted during the originating request and
-sent by a scheduled handler that runs every minute.
+The service sends signed HTTP POSTs to configured consumer endpoints.
+A scheduled handler delivers events asynchronously and at least once.
+The originating request stores each event in a D1 outbox.
+The handler runs every minute.
 
 **Configuration:** set `WEBHOOK_URLS` to a comma-separated list of
 endpoint URLs. When unset or empty, no deliveries are queued.
@@ -1529,20 +1524,20 @@ signing key over `"<timestamp>.<raw payload body>"`. Headers:
 - `Auth-Webhook-Type: <event type>`
 - `Content-Type: application/json`
 
-Verify by selecting the public key whose `kid` matches from
-`GET /.well-known/jwks.json` and checking the signature over
-`f"{t}.{body}"`; reject timestamps far from your own clock. Key
-rotation works as for access tokens: after rotation, older signatures
-remain verifiable while the old key is published in the JWKS.
+Select the public key whose `kid` matches from `GET /.well-known/jwks.json`.
+Check the signature over `f"{t}.{body}"`.
+Reject timestamps that differ too much from your clock.
+Key rotation follows the access-token process.
+Older signatures remain valid while the JWKS publishes the old key.
 
-**Retries & retention:** failed deliveries (non-2xx or transport error)
-retry with exponential backoff — 1m, 2m, 4m, 8m, 16m, 32m, 64m (capped at
-24h) — up to 8 attempts, processed concurrently up to 5 at a time, then the
-delivery is dead-lettered. State is kept in the `webhook_deliveries` table
-(`pending`/`delivered`/`dead`, attempt count, next attempt, last error) and
-outcomes are logged as `webhook.delivered`, `webhook.delivery_failed`, and
-`webhook.delivery_dead` events. Delivered deliveries older than 14 days are
-automatically purged.
+**Retries & retention:** Failed deliveries include non-2xx responses and
+transport errors. The handler retries with exponential backoff: 1, 2, 4, 8,
+16, 32, and 64 minutes. It caps delays at 24 hours and stops after eight tries.
+It processes up to five deliveries concurrently, then marks failures as dead.
+The `webhook_deliveries` table stores status, attempts, next attempt, and errors.
+Events record delivery outcomes as `webhook.delivered`,
+`webhook.delivery_failed`, and `webhook.delivery_dead`.
+The service purges delivered rows after 14 days.
 
 ## Account emails
 
@@ -1556,10 +1551,10 @@ Resend:
 | account deleted   | Account deletion succeeds.            |
 | password changed | Password change succeeds.              |
 
-Account notices are best-effort: if sending fails (for example email
-is not configured in production), the operation still succeeds and the
-failure is logged as `email.delivery_failed`. Verification and invitation
-emails at account creation remain fail-and-rollback.
+Account notices are best-effort. Sending failures do not fail the operation.
+For example, production may lack email configuration.
+The service logs failures as `email.delivery_failed`.
+Verification and invitation emails still fail and roll back account creation.
 
 ## Security headers
 
@@ -1611,10 +1606,10 @@ returns `429` with code `rate_limited` and a `Retry-After` header
 | `POST /v1/introspect` | 60/min | —                |
 | Invitation create/resend and `POST /v1/password/setup` | 10/min | — |
 
-Additionally, repeated login failures lock the account temporarily:
-after 10 credential failures within 15 minutes, further login
-attempts for that normalized email return `429` until the lockout
-window ends. A successful login clears the failure counter.
+Repeated login failures also lock the account temporarily.
+Ten credential failures within 15 minutes trigger the lockout.
+Further login attempts for that normalized email return `429` until it ends.
+A successful login clears the failure counter.
 
 - Client IP is read from `CF-Connecting-IP` (set by Cloudflare and not
   client-spoofable); `X-Forwarded-For` and similar client-supplied

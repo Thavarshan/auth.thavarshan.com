@@ -110,7 +110,7 @@ async def test_register_username_collision_gets_numeric_suffix(
 async def test_register_long_name_username_is_capped(
     client: httpx.AsyncClient, user_payload: dict[str, Any]
 ) -> None:
-    """A very long name still yields a username within the 30-char cap."""
+    """An unusually long name still yields a username within the 30-char cap."""
     user_payload["first_name"] = "AverylongfirstnameThatKeepsGoing"
     user_payload["last_name"] = "AndaverylonglastnameThatAlsoKeepsGoingOn"
     response = await client.post("/v1/register", json=user_payload)

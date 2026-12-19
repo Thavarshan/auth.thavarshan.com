@@ -72,6 +72,7 @@ site/
 .cache/
 .tmp/
 node_modules/
+.vale/styles/config/grammars/
 
 # Cloudflare / pywrangler
 .wrangler/

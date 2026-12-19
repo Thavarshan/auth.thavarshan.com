@@ -1,4 +1,4 @@
-.PHONY: install sync dev test lint format typecheck check db-create \
+.PHONY: install sync dev test lint format typecheck prose check db-create \
 	migrate-local migrate-remote secrets deploy clean
 
 install:
@@ -23,9 +23,15 @@ format:
 typecheck:
 	uv run pyright
 
+prose:
+	vale src tests
+
 check:
+	uv run python -m compileall -q src tests
 	uv run ruff check .
 	uv run ruff format --check .
+	uv run interrogate src
+	vale src tests
 	uv run pyright
 	uv run pytest
 

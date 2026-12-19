@@ -30,11 +30,30 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --all-groups
 
+      - name: Install Vale
+        run: |
+          curl -fsSL \
+            https://github.com/vale-cli/vale/releases/download/v3.32.0/vale_3.32.0_Linux_64-bit.tar.gz \
+            -o /tmp/vale.tar.gz
+          tar -xzf /tmp/vale.tar.gz -C /tmp
+          sudo install /tmp/vale /usr/local/bin/vale
+
       - name: Ruff lint
         run: uv run --no-sync ruff check .
 
       - name: Ruff format
         run: uv run --no-sync ruff format --check .
+
+      - name: Python syntax
+        run: uv run --no-sync python -m compileall -q src tests
+
+      - name: Docstring coverage
+        run: uv run --no-sync interrogate src
+
+      - name: Vale prose
+        run: |
+          vale sync
+          vale README.md docs src tests
 
       - name: Pyright
         run: uv run --no-sync pyright

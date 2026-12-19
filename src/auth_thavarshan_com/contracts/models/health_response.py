@@ -8,8 +8,8 @@ from pydantic import BaseModel
 class HealthResponse(BaseModel):
     """Health check result returned by ``GET /health``.
 
-    The payload is intentionally tiny so the endpoint can be used as a liveness
-    probe without touching D1 or any other binding.
+    The small payload lets uptime monitors check liveness without accessing
+    D1 or any other binding.
     """
 
     status: str

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -27,7 +27,8 @@ def _records(caplog: Any, event: str) -> list[Any]:
 
 
 def _assert_no_secrets(record: Any, *secrets: str) -> None:
-    haystack = record.getMessage() + " " + str(vars(record))
+    log_record = cast("logging.LogRecord", record)
+    haystack = record.getMessage() + " " + str(vars(log_record))
     for secret in secrets:
         assert secret not in haystack
 

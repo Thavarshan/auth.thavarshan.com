@@ -332,9 +332,9 @@ async function getMe(accessToken: string) {
 
 ### Refresh
 
-Refresh tokens are single-use. Serialize refresh calls in the client. Do not
-issue concurrent refreshes with the same refresh token; the service treats
-that as reuse and revokes the session family.
+Refresh tokens are single-use. Serialize refresh calls in the client.
+Do not send concurrent requests with one refresh token.
+The service treats reuse as a replay and revokes the session family.
 
 ```ts
 async function refresh(refreshToken: string) {
@@ -450,20 +450,21 @@ Verification tokens expire after 24 hours and are stored as SHA-256 hashes.
 A successful verification marks every unused verification token for that user
 as used.
 
-There is no resend-verification endpoint in v1. If a user loses the email, an
-operator must issue a new token through an operational process or the user must
-use a different email address.
+Version 1 has no resend-verification endpoint.
+If a user loses the email, an operator must issue a new token through an
+operational process. Otherwise, the user must use a different email address.
 
 Development mode logs the verification URL and does not send email. Never use
 development mode in production.
 
 ## Inviting users
 
-An administrator can create an invited account with `POST /v1/invitations`,
-providing the user's name, email, and phone number. The API emails a one-time
-password setup link that expires after 72 hours. No usable password is assigned
-until the invitee follows the link and chooses one at `POST /v1/password/setup`;
-that also verifies the email address.
+An administrator can create an invited account with `POST /v1/invitations`.
+The request includes the user's name, email, and phone number.
+The API emails a one-time password setup link that expires after 72 hours.
+The account has no usable password until the invitee follows the link.
+The invitee chooses one at `POST /v1/password/setup`.
+That step also verifies the email address.
 
 Administrators can resend with `POST /v1/invitations/{id}/resend`. Each resend
 replaces the previous token, and resending is refused after setup. Only SHA-256
@@ -472,27 +473,29 @@ share the per-IP invitation rate limit.
 
 ## Role assignment
 
-Roles are consumer-defined labels, not a built-in permission catalog. An
-administrator can replace a user's complete role list with
-`PUT /v1/users/{user_id}/roles`. The list is available in `/v1/me` and the
-`roles` access-token claim. New tokens (including refreshed tokens) contain
-the role list as it existed when they were issued; tokens issued before the
-claim existed can be treated as having no roles.
+Roles are consumer-defined labels, not a built-in permission catalog.
+An administrator can replace a user's full role list with
+`PUT /v1/users/{user_id}/roles`. `/v1/me` and the `roles` access-token claim
+return the list. New tokens, including refreshed tokens, contain roles
+as they existed at issuance. Treat older tokens as having no roles.
 
-Changing roles increments the user's token version and makes previously issued
-access tokens invalid on their next check by this service. Consumers that
-verify JWT signatures offline should use `/v1/introspect` when immediate
-revocation matters; otherwise the old role snapshot remains usable until the
-15-minute access token expires. Role changes do not revoke refresh sessions:
-refreshing issues a token with the current roles.
+Changing roles increments the user's token version.
+This service rejects previously issued access tokens on their next check.
+Consumers that verify JWT signatures offline should use `/v1/introspect`
+when they need immediate revocation.
+Otherwise, the old role snapshot remains usable until the 15-minute token expires.
+Role changes do not revoke refresh sessions.
+Refresh requests issue a token with the current roles.
 
 ## Administrative user management
 
-Users with `is_admin: true` can list users through `GET /v1/users`, retrieve
-one by ID, update profile fields and activation state, or delete non-admin
-accounts. Listing uses ascending user-ID cursor pagination (`limit` defaults
-to 20, maximum 100); pass the returned `next_cursor` to continue. An optional
-`email` query parameter performs an exact, case-insensitive email filter.
+Users with `is_admin: true` can manage user accounts through the admin API.
+They can list users with `GET /v1/users` or retrieve one by ID.
+They can update profile fields and activation state.
+They can delete non-admin accounts.
+Listing uses ascending user-ID cursor pagination. The default `limit` is 20.
+The maximum is 100. Pass `next_cursor` to continue.
+An optional `email` parameter filters exact, case-insensitive matches.
 
 Deactivation blocks login and refresh immediately and invalidates existing
 access tokens through the user's token version. Permanent admin accounts
@@ -503,8 +506,9 @@ cannot be deactivated or deleted. See the
 
 1. The authenticated client calls `POST /v1/me/email` with `new_email` and the
    account's current `password`.
-2. The service checks address uniqueness and sends a confirmation link to the
-   new address, plus a security notice to the current address.
+2. The service checks address uniqueness.
+   It sends a confirmation link to the new address and a security notice
+   to the current address.
 3. The current email remains active while confirmation is pending. A later
    request replaces the prior pending request and invalidates its token.
 4. The frontend receives the token at `EMAIL_CHANGE_VERIFICATION_URL` and
@@ -525,10 +529,11 @@ the new password must meet the same strength policy as registration. Invalid
 current-password attempts return the generic `401 invalid_credentials` error
 and count against login rate limits.
 
-On success, the service stores the new Argon2id password hash, revokes every
-refresh session, and bumps the token version to invalidate all access tokens,
-including the one used for the request. The client must sign in again. A
-best-effort security email is sent to the account's current address.
+On success, the service stores the new Argon2id password hash.
+It revokes every refresh session and bumps the token version.
+This invalidates all access tokens, including the token used for the request.
+The client must sign in again.
+The service sends a best-effort security email to the current address.
 
 ```bash
 curl -X POST https://auth.thavarshan.com/v1/me/password \
@@ -585,19 +590,19 @@ tokens with the `Authorization` header and JSON request bodies.
 
 ## Rate limiting
 
-Application-level fixed-window limits (D1 counters, atomic upserts)
-protect `POST /v1/login`, `POST /v1/register`, `POST /v1/refresh`,
-`POST /v1/verify-email`, invitation creation/resend, and password setup
-per client IP and, where an email is available, per normalized email.
-Repeated login failures also lock the account
-temporarily. Exceeding a limit returns `429 rate_limited` with
-`Retry-After`. Defaults and the `RATE_LIMIT_*` overrides are documented
-in the [API Reference](api.md#rate-limiting).
+Application-level fixed-window limits use atomic D1 counters.
+They protect login, registration, refresh, email verification,
+invitation creation and resend, and password setup.
+The service applies limits per client IP and, when available,
+per normalized email.
+Repeated login failures also lock the account temporarily.
+Exceeding a limit returns `429 rate_limited` with `Retry-After`.
+See the [API Reference](api.md#rate-limiting) for defaults and overrides.
 
-Client IP comes from `CF-Connecting-IP`; client-supplied forwarding
-headers are ignored. Cloudflare WAF rules can still be layered on top
-as an outer defense, but are no longer required for brute-force
-protection.
+Cloudflare supplies the client IP in `CF-Connecting-IP`.
+The API ignores client-supplied forwarding headers.
+Cloudflare WAF rules can provide another defense.
+Application limits do not depend on WAF rules for brute-force protection.
 
 ## Secrets and key rotation
 
@@ -782,29 +787,31 @@ export ADMIN_PHONE="+15555550123"
 uv run python scripts/seed_admin.py --remote
 ```
 
-The seeded account is active, email-verified, and protected from deletion,
-deactivation, and demotion by database triggers. Re-running the script updates
-the password and profile without creating a duplicate account. The password is
-checked against the registration policy; a warning is printed if it is too
-weak, but the account is still seeded.
+The seeded account is active and email-verified.
+Database triggers prevent deletion, deactivation, and demotion.
+Re-running the script updates the password and profile without creating
+a duplicate account.
+The script checks the password against the registration policy.
+It prints a warning for weak passwords but still seeds the account.
 
 ## Operations
 
 ### Health
 
 `GET /health` is a liveness check. It does not query D1.
-`GET /ready` is the readiness check for uptime monitors: it queries D1
-and, in production, verifies email delivery is configured, returning
-`503` when either fails.
+`GET /ready` checks readiness for uptime monitors.
+It queries D1 and checks email delivery configuration in production.
+It returns `503` when either check fails.
 
 ### Webhooks
 
-Set `WEBHOOK_URLS` (comma-separated) to receive signed lifecycle events
-(`user.created`, `user.verified`, `user.updated`, `user.deleted`,
-`session.revoked`). Deliveries are queued in the `webhook_deliveries`
-D1 table and sent by the per-minute cron trigger with exponential
-backoff (dead-lettered after 8 attempts). Inspect pending/dead
-deliveries with:
+Set comma-separated `WEBHOOK_URLS` to receive signed lifecycle events.
+Types include `user.created`, `user.verified`, `user.updated`,
+`user.deleted`, and `session.revoked`.
+D1 queues deliveries in `webhook_deliveries`.
+The per-minute cron trigger sends them with exponential backoff.
+It marks a delivery dead after eight attempts.
+Inspect pending or dead deliveries with:
 
 ```bash
 uv run pywrangler d1 execute auth-thavarshan-com --remote \
@@ -822,13 +829,14 @@ It is cached for 5 minutes.
 
 ### Logs
 
-Use Cloudflare observability and `wrangler tail` for production logs. Do not
-log passwords, JWTs, refresh tokens, or verification tokens. Development mode
-logs verification URLs by design; production mode does not. Security
-outcomes are emitted as named structured events (`auth.login_failed`,
-`auth.refresh_reuse_detected`, `email.delivery_failed`, and others; see
-the [API Reference](api.md#observability)) so failed-login spikes and
-refresh-token reuse can be counted and alerted on.
+Use Cloudflare observability and `wrangler tail` for production logs.
+Do not log passwords, JWTs, refresh tokens, or verification tokens.
+Development mode logs verification URLs. Production mode does not.
+Named structured events report security outcomes.
+Examples include `auth.login_failed`, `auth.refresh_reuse_detected`,
+and `email.delivery_failed`.
+See the [API Reference](api.md#observability) for more events.
+Use these events to count and alert on failed logins and token reuse.
 
 ### D1 inspection
 
@@ -843,9 +851,10 @@ Be careful with writes in production.
 
 ### Backups
 
-D1 supports export/import through Wrangler. Establish a backup schedule before
-storing real user data. The most important secrets are the JWT private key and
-Resend API key; store them in a password manager or secret manager.
+Wrangler can export and import D1 data.
+Establish a backup schedule before storing real user data.
+Protect the JWT private key and Resend API key.
+Store them in a password manager or secret manager.
 
 ## Known limitations
 

@@ -45,6 +45,7 @@ class AuthenticationService:
     """
 
     def __init__(self, users: UserRepository, sessions: SessionService) -> None:
+        """Connect user lookup to session creation."""
         self._users = users
         self._sessions = sessions
 

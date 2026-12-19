@@ -39,6 +39,7 @@ class HttpKernel:
         version: str,
         logger: logging.Logger | None = None,
     ) -> None:
+        """Configure the application routers, errors, metadata, and logger."""
         self._routers = tuple(routers)
         self._error_handler = error_handler
         self._title = title

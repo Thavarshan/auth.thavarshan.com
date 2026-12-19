@@ -371,11 +371,11 @@ async def send_account_email(
 ) -> bool:
     """Send an account lifecycle or password-change notice email.
 
-    Mirrors verification delivery semantics: development mode skips
-    delivery and returns ``False``; missing production configuration
-    and transport failures raise ``EmailDeliveryError`` after logging
-    an ``email.delivery_failed`` event. Callers treat account notices
-    as best-effort and swallow that error.
+    This follows verification delivery semantics.
+    Development mode skips delivery and returns ``False``.
+    Missing production settings and transport failures log
+    ``email.delivery_failed`` and raise ``EmailDeliveryError``.
+    Callers treat account notices as best-effort and swallow that error.
     """
     api_key = env_value(env, "RESEND_API_KEY")
     sender = env_value(env, "EMAIL_FROM")

@@ -1,17 +1,16 @@
 """Outbound signed webhooks for account lifecycle events.
 
-Emitting services call :meth:`WebhookService.emit` after their state
-change commits; deliveries are persisted in the D1 outbox and sent
-asynchronously by the scheduled handler. Delivery is at-least-once:
-each payload carries a stable event ``id`` that consumers dedupe on,
-and failed deliveries retry with exponential backoff until they are
-delivered or dead-lettered.
+Emitting services call :meth:`WebhookService.emit` after state changes commit.
+The D1 outbox stores deliveries.
+The scheduled handler sends them asynchronously and at least once.
+Each payload has a stable event ``id`` for consumer deduplication.
+Failed deliveries retry with exponential backoff.
+The handler eventually delivers or dead-letters each event.
 
-Signatures are Ed25519 over ``"<timestamp>.<payload>"`` with the
-active JWT signing key, sent as
-``Auth-Webhook-Signature: t=<unix>,kid=<kid>,v1=<base64>`` so
-consumers can verify them with the public keys from
-``/.well-known/jwks.json``.
+Sign each payload with Ed25519 and the active JWT key.
+The signature covers ``"<timestamp>.<payload>"``.
+Send it in the ``Auth-Webhook-Signature`` header.
+Consumers can verify signatures with keys from ``/.well-known/jwks.json``.
 """
 
 from __future__ import annotations
@@ -94,6 +93,7 @@ class WebhookService:
     def __init__(
         self, webhooks: WebhookRepository, urls: Sequence[str] = ()
     ) -> None:
+        """Set the webhook repository and destination URLs."""
         self._webhooks = webhooks
         self._urls = tuple(urls)
 
@@ -102,9 +102,9 @@ class WebhookService:
     ) -> str | None:
         """Persist one delivery per configured URL; return the event id.
 
-        Enqueue failures are logged and swallowed: a broken outbox
-        insert must not fail the account operation that already
-        committed, and the failure stays visible in the logs.
+        Log and swallow enqueue failures.
+        A broken outbox insert must not fail a committed account operation.
+        Keep the failure visible in the logs.
         """
         if not self._urls:
             return None
@@ -175,6 +175,7 @@ class WebhookService:
         semaphore = asyncio.Semaphore(DELIVERY_CONCURRENCY)
 
         async def attempt_one(row: Mapping[str, Any]) -> bool:
+            """Deliver one row while respecting the concurrency limit."""
             async with semaphore:
                 return await self._attempt(
                     row, signing=signing, now_dt=current, now=now

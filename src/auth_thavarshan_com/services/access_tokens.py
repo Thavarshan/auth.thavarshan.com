@@ -26,6 +26,7 @@ class AccessTokenService:
     """
 
     def __init__(self, env: Any) -> None:
+        """Store the Worker environment used to sign access tokens."""
         self._env = env
 
     def sign(

@@ -1,7 +1,7 @@
 """EmailSender adapter backed by the Resend delivery implementation.
 
-This adapter keeps the application service contract independent of transport
-details and passes the request's Worker environment to the delivery module.
+This adapter separates the application service contract from transport details.
+It passes the request's Worker environment to the delivery module.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ class ResendEmailSender:
     """Implement the verification-email contract using Resend."""
 
     def __init__(self, env: Any) -> None:
+        """Store the Worker environment used by Resend."""
         self._env = env
 
     async def send_verification_email(

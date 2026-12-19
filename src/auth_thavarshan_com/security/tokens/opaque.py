@@ -1,7 +1,7 @@
 """High-entropy refresh and verification token primitives.
 
-Raw tokens are designed for client transport; callers should persist only the
-one-way SHA-256 digest returned by ``hash_token``.
+Clients receive raw tokens.
+Persist only the one-way SHA-256 digest from ``hash_token``.
 """
 
 from __future__ import annotations

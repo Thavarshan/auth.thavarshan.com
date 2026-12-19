@@ -1,8 +1,8 @@
 """Single-use email verification token consumption.
 
-Tokens are hashed before lookup and atomically consumed by the repository so
-expired, previously used, or concurrently submitted tokens cannot verify an
-account again.
+Hash tokens before lookup.
+The repository consumes each token atomically.
+Expired, used, or concurrently submitted tokens cannot verify an account again.
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ class VerificationService:
         webhooks: WebhookService | None = None,
         emails: EmailSender | None = None,
     ) -> None:
+        """Connect token storage with optional users, webhooks, and email."""
         self._verifications = verifications
         self._users = users
         self._webhooks = webhooks

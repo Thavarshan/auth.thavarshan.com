@@ -62,10 +62,9 @@ router = APIRouter()
 def _client_ip(request: Request) -> str:
     """Resolve the client address for rate limiting.
 
-    Behind Cloudflare the client IP is ``CF-Connecting-IP``, which the
-    edge sets and clients cannot spoof; client-supplied forwarding
-    headers such as ``X-Forwarded-For`` are deliberately ignored. The
-    ASGI client host is only a fallback for local development.
+    Cloudflare sets ``CF-Connecting-IP``. Clients cannot spoof this value.
+    Ignore client-supplied forwarding headers such as ``X-Forwarded-For``.
+    Use the ASGI client host only as a local development fallback.
     """
     forwarded = request.headers.get("cf-connecting-ip", "").strip()
     if forwarded:
@@ -356,10 +355,9 @@ async def introspect(
 ) -> IntrospectResponse:
     """Report definitively whether an access token is currently usable.
 
-    Signature and expiry are verified locally first, so garbage
-    tokens cost no database read. A token is active only when its
-    version still matches the user's current token version and the
-    account exists and is active.
+    Check the signature and expiry locally first. Malformed tokens need no
+    database read. A token is active only if its version matches the user's
+    current token version. The account must exist and remain active.
     """
     retry_after = await rate_limiter.check_introspect(_client_ip(request))
     if retry_after is not None:

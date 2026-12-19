@@ -2,11 +2,10 @@
 
 Private authentication and identity service for `auth.thavarshan.com`.
 
-The service is a Python 3.13 FastAPI application deployed as a Cloudflare
-Python Worker. It uses Cloudflare D1 for persistence, Ed25519-signed JWTs,
-Argon2id password hashing, rotating refresh tokens, email verification through
-Resend, invitation-based onboarding, self-service profiles, and administrator
-user management with consumer-defined roles.
+The service runs FastAPI on a Python 3.13 Cloudflare Worker. It stores data in
+Cloudflare D1 and signs JWTs with Ed25519. It hashes passwords with Argon2id.
+The service also supports rotating refresh tokens, Resend email verification,
+invitation-based onboarding, self-service profiles, and administrator roles.
 
 ## Documentation
 
@@ -91,10 +90,10 @@ email protocols, and D1 access uses parameterized prepared statements.
 └── wrangler.jsonc
 ```
 
-`src/auth_thavarshan_com/main.py` is the Worker and ASGI entrypoint. Wrangler
-bundles sibling Python files as flat top-level modules, so the entrypoint
-registers a package alias before importing the application. This keeps package
-imports working in both the Worker and CPython.
+`src/auth_thavarshan_com/main.py` is the Worker entrypoint. It also starts the
+ASGI application. Wrangler bundles sibling Python files as flat modules. The
+entrypoint registers a package alias before it imports the app. This supports
+package imports in both Workers and CPython.
 
 `api/kernel.py` bootstraps the application and adds request IDs and structured
 access logging. `api/providers.py` composes repositories and services through
@@ -240,11 +239,10 @@ Do not apply remote migrations until the target database is confirmed.
 
 ### Schema
 
-- `users`: UUID primary key, names, unique optional username (generated at
-  registration, backfilled by `0003_username.sql`), unique email, phone,
-  Argon2id password hash, optional date of birth, active flag, admin flag,
-  access-token version, verification/login timestamps. A trigger bumps
-  the token version when an account is deactivated.
+- `users`: UUID primary key, names, optional username, email, phone, password
+  hash, date of birth, account flags, token version, and timestamps.
+  Registration generates usernames. Migration `0003_username.sql` backfills
+  them. A trigger bumps `token_version` when an account becomes inactive.
 - `sessions`: refresh-token session family, SHA-256 token hash, expiry,
   revocation, replacement session, user foreign key.
 - `email_verification_tokens`: single-use SHA-256 token hash, expiry, used
@@ -336,10 +334,11 @@ later. Passwords must be 12–128 characters and contain at least three of:
 lowercase, uppercase, digit, symbol. Common passwords are rejected.
 
 If email delivery fails in production, the created user is rolled back.
-Phone numbers are stored but not verified; SMS verification is out of scope
-for v1, so `phone_verified_at` remains `null`. A unique username is
-generated from the name (`ada-lovelace`, with a `-2`, `-3`, ... suffix on
-collision) and returned in the user profile; it is not part of JWT claims.
+The service stores phone numbers but does not verify them. SMS verification is
+out of scope for v1, so `phone_verified_at` remains `null`. Registration
+generates a unique username from the user's name, such as `ada-lovelace`.
+It adds numeric suffixes when names collide. Profiles include the username.
+JWT claims do not include it.
 
 ### Login
 
@@ -375,10 +374,10 @@ curl -X PATCH http://127.0.0.1:8787/v1/me \
 ```
 
 Only `first_name`, `last_name`, `username`, `phone`, and `date_of_birth` are
-mutable. Send `"date_of_birth": null` to clear it. Email, password, active
-status, and admin status cannot be changed here. Usernames must be 3–30
-characters of lowercase letters, digits, and single interior hyphens, must
-not be reserved, and must be unique (`409 username_in_use` otherwise).
+mutable. Send `"date_of_birth": null` to clear it. This endpoint does not
+change email, password, active status, or admin status. A username must have
+3–30 lowercase letters, digits, or single interior hyphens. It must not be
+reserved. It must be unique; otherwise, the API returns `409 username_in_use`.
 
 ### Delete account
 
@@ -432,53 +431,48 @@ curl -X POST http://127.0.0.1:8787/v1/logout-all \
 - JWKS is public and cached for 5 minutes.
 - Access tokens contain no email, phone, name, username, or date of birth.
 - Logout-all, password changes, and deactivation bump the user's token
-  version, revoking all outstanding access tokens at their next check
-  (this service re-reads the user per request). Consumers that only verify
-  signatures locally keep working, but should call
-  `POST /v1/introspect` for a definitive revocation answer. Single
-  logout revokes only that refresh session.
+  version. The service checks it on each request. This invalidates access
+  tokens on their next check. Consumers that verify signatures locally still
+  work. Call `POST /v1/introspect` to confirm revocation. Single logout
+  revokes only its refresh session.
 - Admin role changes also bump `token_version`; consumers verifying JWTs
   offline should introspect tokens when they need immediate role revocation.
 
 ## Observability
 
-`GET /health` is a dependency-free liveness probe. `GET /ready` runs a
-trivial D1 query and, in production, confirms email delivery is
-configured; it returns `503` with per-check status when either fails,
-so uptime monitors can detect dependency outages.
+`GET /health` is a liveness probe. It does not check dependencies.
+`GET /ready` runs a D1 query and checks email configuration in production.
+It returns `503` with per-check status if a dependency fails. Uptime monitors
+can use it to detect outages.
 
-Account lifecycle events are also delivered as Ed25519-signed webhooks
-(`user.created`, `user.verified`, `user.updated`, `user.deleted`,
-`session.revoked`) to the comma-separated `WEBHOOK_URLS` endpoints.
-Deliveries are persisted in a D1 outbox and sent by the webhook delivery cron
-handler with exponential-backoff retries (dead-lettered after 8
-attempts); consumers verify signatures with the JWKS public keys and
-dedupe on the payload event `id`. Welcome, profile-updated, and
-account-deleted emails are sent best-effort alongside the existing
-verification email.
+The service sends lifecycle events to the comma-separated `WEBHOOK_URLS`
+endpoints. Event types include `user.created`, `user.verified`, `user.updated`,
+`user.deleted`, and `session.revoked`. It signs each webhook with Ed25519.
+The D1 outbox stores deliveries until the scheduled handler sends them.
+The handler retries with exponential backoff and marks deliveries dead after
+eight attempts. Consumers verify signatures with JWKS public keys. They
+deduplicate events by payload `id`. Welcome, profile update, and account
+deletion emails run best-effort alongside verification emails.
 
-The every-minute cron trigger (`* * * * *`) is temporarily disabled in
-`wrangler.jsonc` because Python Worker scheduled invocations measured 26 ms
-CPU against the Workers Free 10 ms CPU limit. The handler and dispatch code
-remain intact, and outbox rows remain safely queued in D1 with
-`status = 'pending'`. To re-enable per-minute delivery (e.g. on Workers Paid),
-add `"* * * * *"` back to `triggers.crons` in `wrangler.jsonc`.
+The every-minute cron trigger (`* * * * *`) is disabled in `wrangler.jsonc`.
+Python Worker scheduled invocations used 26 ms CPU. Workers Free allows 10 ms.
+The handler and dispatch code remain intact. D1 keeps queued outbox rows with
+`status = 'pending'`. To enable per-minute delivery, add `"* * * * *"` to
+`triggers.crons` in `wrangler.jsonc`.
 
-A separate daily cron runs a bounded D1 retention cleanup at 03:00 UTC. It
-removes expired sessions after a 7-day replay-detection grace period, expired
-verification and email-change records after 7 days, accepted invitations after
-30 days, stale rate-limit windows, and dead webhook deliveries after 90 days.
-Pending invitations remain available for resend. Delivered webhooks are
-retained for 14 days. Cleanup processes at most 500 rows per table per run.
+A daily cron runs bounded D1 cleanup at 03:00 UTC. It removes expired sessions
+after a seven-day replay-detection grace period. It removes expired verification
+and email-change records after seven days. It removes accepted invitations
+after 30 days and dead webhooks after 90 days. It also removes stale rate-limit
+windows. Pending invitations remain available for resend. The service retains
+delivered webhooks for 14 days. Each run removes at most 500 rows per table.
 
-Security-relevant outcomes are structured log events (queryable in
-Workers Logs or a Logpush export): `auth.login_succeeded`,
-`auth.login_failed` (by reason and email fingerprint), 
-`auth.refresh_reuse_detected`, `email.delivery_failed`,
-`readiness.check_failed`, plus `http.request` access lines — all
-carrying the request ID. Passwords, tokens, and verification URLs are
-never logged outside development. See the
-[API Reference](docs/api.md#observability) for the full event catalog.
+Security events use structured logs. Workers Logs and Logpush can query these
+events. Names include `auth.login_succeeded`, `auth.login_failed`,
+`auth.refresh_reuse_detected`, `email.delivery_failed`, and
+`readiness.check_failed`. The `http.request` access logs also include request
+IDs. Production logs never include passwords, tokens, or verification URLs.
+See the [API Reference](docs/api.md#observability) for all event names.
 
 ## Security notes
 
@@ -497,10 +491,10 @@ never logged outside development. See the
 
 ### Cloudflare free-plan CPU limitation
 
-Local Argon2id measurements are approximately 29 ms to hash and 19 ms to
-verify. Cloudflare Workers on the free plan have a 10 ms CPU limit per
-invocation, so production password hashing is likely to exceed that limit.
-This is a deployment blocker for production authentication on the free plan.
+Local Argon2id hashing takes about 29 ms. Verification takes about 19 ms.
+Workers Free allows 10 ms CPU per invocation. Production password hashing
+will likely exceed this limit. Treat this as a deployment blocker for
+production authentication on the free plan.
 
 Recommended options:
 
@@ -511,9 +505,9 @@ Recommended options:
 Do not silently weaken Argon2id parameters to fit the free plan without a
 security review.
 
-The current production deployment completed Argon2id hashing before failing
-on missing email configuration, so the account's current CPU allocation is
-sufficient. This does not prove that the Workers Free plan is sufficient.
+The current deployment completed Argon2id hashing before it found missing
+email configuration. Its CPU allocation was sufficient for that request.
+This does not prove that Workers Free can support the service.
 
 ### Rate limiting
 
@@ -551,6 +545,8 @@ Or individually:
 ```bash
 uv run ruff check .
 uv run ruff format --check .
+uv run python -m compileall -q src tests
+uv run interrogate src
 uv run pyright
 uv run pytest
 ```
@@ -561,6 +557,7 @@ Current local results:
 - Coverage `91.83%` with a required minimum of `90%`
 - Ruff checks pass
 - Ruff format check passes
+- Python syntax and source docstring coverage checks pass
 - Pyright reports `0 errors`
 
 Tests use real SQLite through a local D1 adapter rather than database mocks.
@@ -578,6 +575,8 @@ login, `/me`, JWKS, and refresh flows against the local D1 database.
 - `uv sync --locked --all-groups`
 - Ruff lint
 - Ruff format check
+- Python syntax and source docstring coverage
+- Vale prose checks
 - Pyright
 - Pytest with coverage
 - A Worker smoke test that runs `pywrangler sync` and checks `GET /health`
@@ -657,9 +656,9 @@ The seeded account is active, email-verified, and protected from deletion,
 deactivation, and demotion by database triggers. Running the script again
 updates the password and profile without creating a duplicate account.
 
-The password is checked against the registration policy and a warning is
-printed if it is too weak, but the account is still seeded so existing
-credentials can be managed deliberately.
+The script checks the password against the registration policy. It prints a
+warning if the password is weak. It still creates the account so you can manage
+existing credentials deliberately.
 
 ## Free-plan considerations
 

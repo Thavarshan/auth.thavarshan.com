@@ -25,6 +25,7 @@ dependencies = [
 [dependency-groups]
 dev = [
   "httpx>=0.27.0",
+  "interrogate>=1.7.0",
   "pyright>=1.1",
   "pytest>=8.0",
   "pytest-asyncio>=0.24",
@@ -50,6 +51,7 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = [
   "E",
+  "E501",
   "F",
   "W",
   "I",
@@ -62,17 +64,33 @@ select = [
   "PERF",
   "S",
   "C4",
+  "D",
 ]
+extend-ignore = ["D203", "D213"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["S101", "S105", "S106", "TC002", "TC003"]
 "src/auth_thavarshan_com/api/routes/*.py" = ["TC001", "TC002"]
 "src/auth_thavarshan_com/contracts/models/*.py" = ["TC001", "TC002"]
 
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"
 line-ending = "lf"
+
+[tool.interrogate]
+fail-under = 100
+style = "google"
+ignore-init-method = false
+ignore-init-module = false
+ignore-magic = false
+ignore-nested-functions = false
+ignore-nested-classes = false
+ignore-private = false
+ignore-semiprivate = false
 
 # ---------------------------------------------------------------------------
 # Pyright
@@ -88,10 +106,6 @@ exclude = [".venv", "build", "dist"]
 [[tool.pyright.executionEnvironments]]
 root = "tests"
 reportPrivateUsage = false
-reportUnknownArgumentType = false
-reportUnknownLambdaType = false
-reportUnknownMemberType = false
-reportUnknownVariableType = false
 
 # ---------------------------------------------------------------------------
 # Pytest

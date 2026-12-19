@@ -1,7 +1,7 @@
 """Persistence contract for email verification tokens.
 
-Tokens are single-use. The adapter consumes a token and marks the associated
-user as verified in one atomic batch so a retry cannot verify twice.
+Tokens are single-use. The adapter consumes each token and verifies its user
+in one atomic batch. A retry cannot verify the user twice.
 """
 
 from __future__ import annotations

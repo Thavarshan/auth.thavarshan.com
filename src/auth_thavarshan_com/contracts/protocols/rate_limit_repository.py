@@ -1,8 +1,7 @@
 """Persistence contract for fixed-window rate-limit counters.
 
-Increments are single atomic upserts: concurrent requests cannot
-lose counts or exceed the configured limit between a read and a
-write.
+Each increment uses one atomic upsert. Concurrent requests cannot lose counts
+or exceed the configured limit.
 """
 
 from __future__ import annotations

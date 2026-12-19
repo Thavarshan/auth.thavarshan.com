@@ -1,7 +1,8 @@
 """Refresh-session creation, rotation, and revocation.
 
-Opaque refresh tokens are returned only to clients; repositories receive their
-SHA-256 hashes and persist session-family metadata for reuse detection.
+Return opaque refresh tokens only to clients.
+Repositories receive SHA-256 hashes and store session-family metadata
+for reuse detection.
 """
 
 from __future__ import annotations
@@ -52,6 +53,7 @@ class SessionService:
         webhooks: WebhookService | None = None,
         users: UserRepository | None = None,
     ) -> None:
+        """Connect session storage with optional users and webhooks."""
         self._sessions = sessions
         self._webhooks = webhooks
         self._users = users

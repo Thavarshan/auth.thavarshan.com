@@ -1,9 +1,9 @@
 """Liveness and readiness routes.
 
-``GET /health`` is a pure liveness probe that never touches a binding.
-``GET /ready`` additionally verifies the dependencies a request needs:
-it runs a trivial query against D1 and, in production, confirms that
-email delivery is configured. Either failure returns ``503``.
+``GET /health`` checks liveness without accessing a binding.
+``GET /ready`` checks dependencies that requests need. It runs a simple D1
+query and confirms email delivery configuration in production.
+Either check returns ``503`` when it fails.
 """
 
 from __future__ import annotations

@@ -1,0 +1,7 @@
+extends: existence
+message: "Prefer active voice. Review '%s'."
+level: warning
+ignorecase: true
+scope: sentence
+tokens:
+  - '\b(am|is|are|was|were|be|been|being)\b(?=\s+\w+(?:ed|en)\b)'

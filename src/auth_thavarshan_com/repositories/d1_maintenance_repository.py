@@ -14,6 +14,7 @@ class D1MaintenanceRepository:
     """Delete stale D1 rows without unbounded table-wide mutations."""
 
     def __init__(self, db: Database) -> None:
+        """Store the D1 binding used by this repository."""
         self._db = db
 
     async def purge_stale_records(

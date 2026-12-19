@@ -75,8 +75,8 @@ class UpdateProfileRequest(BaseModel):
         if not self.model_fields_set:
             raise ValueError("At least one profile field must be provided")
 
-        # ``date_of_birth`` may be cleared with null, but names, username,
-        # and phone number are required profile fields and cannot be removed.
+        # ``date_of_birth`` accepts null. Names, username, and phone number
+        # are required profile fields.
         for field in ("first_name", "last_name", "username", "phone"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} must not be null")

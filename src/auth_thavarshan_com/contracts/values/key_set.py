@@ -17,8 +17,8 @@ if TYPE_CHECKING:
 class KeySet:
     """The active signing key and every accepted verification key.
 
-    During key rotation the active key signs new tokens while older public keys
-    remain available for verification until existing tokens expire.
+    The active key signs new tokens during rotation.
+    Older public keys remain available until their tokens expire.
     """
 
     signing: SigningKey

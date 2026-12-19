@@ -17,14 +17,14 @@ class D1RateLimitRepository:
     """Store rate-limit counters using atomic D1 upserts."""
 
     def __init__(self, db: Database) -> None:
+        """Store the D1 binding used by this repository."""
         self._db = db
 
     async def increment(self, key: str, *, window_start: str, now: str) -> int:
         """Atomically increment and return the post-increment count.
 
-        The ``CASE`` resets the count when the stored window is stale,
-        so the statement is safe under concurrency without a separate
-        read or write.
+        The ``CASE`` resets counts for stale windows.
+        One statement handles concurrency without a separate read or write.
         """
         row = await fetch_one(
             self._db,

@@ -32,9 +32,9 @@ def sign_access_token(
 ) -> tuple[str, int]:
     """Sign a token for ``user_id`` and return its lifetime in seconds.
 
-    The ``roles`` claim is a snapshot of the user's assigned roles, and the
-    ``ver`` claim carries the user's token version at issuance;
-    tokens without it (issued before versioning) read as version 0.
+    The ``roles`` claim records the user's assigned roles at issuance.
+    The ``ver`` claim records the token version.
+    Tokens without ``ver`` use version 0.
     """
     keys = key_set(env)
     now = datetime.now(UTC)

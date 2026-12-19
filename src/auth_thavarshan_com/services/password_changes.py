@@ -35,6 +35,7 @@ class PasswordChangeService:
         sessions: SessionService,
         emails: EmailSender,
     ) -> None:
+        """Connect user lookup, session revocation, and email delivery."""
         self._users = users
         self._sessions = sessions
         self._emails = emails
@@ -59,8 +60,8 @@ class PasswordChangeService:
         await self._users.update_password_hash(
             user_id, hash_password(new_password), now=now_iso()
         )
-        # This revokes every refresh session and bumps token_version, so the
-        # access token used for this request is invalid after the response.
+        # This revokes refresh sessions and bumps token_version.
+        # The access token for this request then becomes invalid.
         await self._sessions.revoke_all_sessions(user_id)
         await self._send_password_changed_notice(str(account["email"]))
 

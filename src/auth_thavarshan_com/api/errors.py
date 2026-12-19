@@ -36,6 +36,7 @@ class ErrorHandler:
     """Register handlers that map exceptions to the public error contract."""
 
     def __init__(self, logger: logging.Logger | None = None) -> None:
+        """Create the handler registry with an optional logger."""
         self._logger = logger or logging.getLogger(__name__)
 
     def register(self, app: FastAPI) -> None:

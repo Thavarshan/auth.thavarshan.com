@@ -1,9 +1,9 @@
 """Input normalization and validation helpers.
 
-Validation lives here instead of the route layer so that request models,
-services, and administrative scripts all enforce the same rules. Functions
-raise ``ValueError`` for invalid input; Pydantic converts those errors into
-normal request-validation responses at the HTTP boundary.
+This module holds validation rules outside the route layer.
+Request models, services, and administrative scripts use the same rules.
+Functions raise ``ValueError`` for invalid input.
+Pydantic converts those errors into request-validation responses.
 """
 
 from __future__ import annotations
@@ -173,9 +173,9 @@ def validate_date_of_birth(value: date | None) -> date | None:
 def normalize_username(value: str) -> str:
     """Normalize and validate a user-supplied public username.
 
-    Input is trimmed and lowercased, then must be 3--30 characters of
-    lowercase letters, digits, and single interior hyphens, and must not be
-    a reserved handle.
+    Trim and lowercase the input.
+    It must contain 3--30 lowercase letters, digits, or interior hyphens.
+    It must not use a reserved handle.
     """
     cleaned = value.strip().lower()
 
@@ -208,10 +208,10 @@ def normalize_role(value: str) -> str:
 def slugify_username(value: str) -> str:
     """Return the lowercase hyphenated slug for arbitrary text.
 
-    Accented characters are folded to ASCII and every run of other
-    non-alphanumeric characters becomes a single hyphen, mirroring the slug
-    generation used for Ignite usernames. Text with no alphanumeric
-    characters falls back to ``"user"``.
+    Fold accented characters to ASCII.
+    Replace each run of non-alphanumeric characters with one hyphen.
+    This matches Ignite username slug generation.
+    Text without alphanumeric characters returns ``"user"``.
     """
     ascii_text = (
         unicodedata.normalize("NFKD", value)
@@ -225,10 +225,9 @@ def slugify_username(value: str) -> str:
 def username_base(first_name: str, last_name: str) -> str:
     """Derive the starting username candidate from a person's name.
 
-    The slug of ``"first last"`` is capped at the maximum username length.
-    A slug shorter than the minimum length is padded with ``"-user"`` so
-    generated candidates always satisfy the length rule unless the caller
-    appends a numeric suffix for a collision.
+    Cap the slug of ``"first last"`` at the maximum username length.
+    Pad shorter slugs with ``"-user"`` to meet the minimum length.
+    A caller can append a numeric suffix after a collision.
     """
     slug = slugify_username(f"{first_name} {last_name}")
     slug = slug[:USERNAME_MAX_LENGTH].rstrip("-")

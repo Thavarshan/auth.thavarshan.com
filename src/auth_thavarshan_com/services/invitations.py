@@ -49,6 +49,7 @@ class InvitationService:
         emails: EmailSender,
         webhooks: WebhookService | None = None,
     ) -> None:
+        """Connect invitation storage, user lookup, email, and webhooks."""
         self._users = users
         self._invitations = invitations
         self._emails = emails

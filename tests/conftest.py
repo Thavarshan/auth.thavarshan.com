@@ -50,6 +50,7 @@ class LocalStatement:
         sql: str,
         params: Sequence[Any] = (),
     ) -> None:
+        """Create a prepared statement for the local D1 adapter."""
         self.database = database
         self.sql = sql
         self.params = tuple(params)
@@ -76,7 +77,10 @@ class LocalStatement:
             return row[column]
         return row
 
-    async def raw(self, columnNames: bool = False) -> list[list[Any]]:  # noqa: N803
+    async def raw(
+        self,
+        columnNames: bool = False,  # noqa: N803
+    ) -> list[list[Any]]:
         """Return rows as lists, optionally prefixing the column names."""
         result = self.database.execute(self.sql, self.params)
         rows = [list(row.values()) for row in result.results]
@@ -88,11 +92,12 @@ class LocalStatement:
 class LocalD1:
     """Provide the prepared-statement and batch surface used by repositories.
 
-    Migrations are applied to a fresh in-memory database by default, with
-    foreign-key enforcement enabled to match the production schema.
+    The default creates a fresh in-memory database and applies migrations.
+    Foreign-key enforcement matches the production schema.
     """
 
     def __init__(self, path: str = ":memory:") -> None:
+        """Open a SQLite database and apply the project migrations."""
         self.connection = sqlite3.connect(path, isolation_level=None)
         self.connection.row_factory = sqlite3.Row
         self.connection.execute("PRAGMA foreign_keys = ON")
@@ -140,6 +145,7 @@ class TestEnv:
     """Hold configurable bindings expected by the application during tests."""
 
     def __init__(self, database: LocalD1, private_key: str) -> None:
+        """Create the Worker bindings used by application tests."""
         self.DB = database
         self.JWT_PRIVATE_KEY = private_key
         self.ENVIRONMENT = "development"
@@ -152,6 +158,7 @@ class EnvMiddleware:
     """Add the Worker-like environment binding to HTTP request scopes."""
 
     def __init__(self, application: Any, env: Any) -> None:
+        """Wrap an ASGI app and provide its Worker environment."""
         self.application = application
         self.env = env
 

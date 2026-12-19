@@ -34,6 +34,7 @@ class D1UserRepository:
     """Implement user persistence and profile queries using Cloudflare D1."""
 
     def __init__(self, db: Database) -> None:
+        """Store the D1 binding used by this repository."""
         self._db = db
 
     async def find_by_email(self, email: str) -> Mapping[str, Any] | None:
@@ -71,7 +72,8 @@ class D1UserRepository:
         """Fetch only the fields safe for public profile responses."""
         user = await fetch_one(
             self._db,
-            f"SELECT {PUBLIC_USER_COLUMNS} FROM users WHERE id = ?",  # noqa: S608
+            f"SELECT {PUBLIC_USER_COLUMNS} "  # noqa: S608
+            "FROM users WHERE id = ?",
             (user_id,),
         )
         return self._decode_roles(user)
@@ -184,7 +186,8 @@ class D1UserRepository:
 
         await execute(
             self._db,
-            f"UPDATE users SET {assignments}, updated_at = ? WHERE id = ?",  # noqa: S608
+            f"UPDATE users SET {assignments}, "  # noqa: S608
+            "updated_at = ? WHERE id = ?",
             params,
         )
         return await self.get_public(user_id)
@@ -215,7 +218,8 @@ class D1UserRepository:
         params.extend((now, user_id))
         await execute(
             self._db,
-            f"UPDATE users SET {assignments}, updated_at = ? WHERE id = ?",  # noqa: S608
+            f"UPDATE users SET {assignments}, "  # noqa: S608
+            "updated_at = ? WHERE id = ?",
             params,
         )
         return await self.get_public(user_id)

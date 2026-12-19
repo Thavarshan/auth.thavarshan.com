@@ -1,7 +1,7 @@
 """Worker and ASGI application entrypoint.
 
-Wrangler bundles this directory as flat top-level modules, so the package alias
-must be registered before the application is imported dynamically.
+Wrangler bundles this directory as flat top-level modules.
+Register the package alias before dynamically importing the application.
 """
 
 from __future__ import annotations

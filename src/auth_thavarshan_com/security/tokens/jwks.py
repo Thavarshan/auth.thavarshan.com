@@ -1,7 +1,7 @@
 """Build a public JWKS document from the configured verification keys.
 
-The private signing key is never included; each published entry contains only
-the raw Ed25519 public key and its associated verification metadata.
+The document never includes the private signing key.
+Each entry contains the raw Ed25519 public key and verification metadata.
 """
 
 from __future__ import annotations

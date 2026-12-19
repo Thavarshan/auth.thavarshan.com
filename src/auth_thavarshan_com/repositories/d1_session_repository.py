@@ -26,6 +26,7 @@ class D1SessionRepository:
     """Implement refresh-session persistence using Cloudflare D1."""
 
     def __init__(self, db: Database) -> None:
+        """Store the D1 binding used by this repository."""
         self._db = db
 
     async def create(
@@ -81,8 +82,8 @@ class D1SessionRepository:
     ) -> bool:
         """Insert a replacement and revoke the old session in one D1 batch.
 
-        The insertion is conditional on the old session still being active and
-        unexpired; the return value indicates whether exactly one row was added.
+        The insert requires an active, unexpired old session.
+        The return value shows whether the database added one row.
         """
         new_id = str(uuid.uuid4())
         statements = [

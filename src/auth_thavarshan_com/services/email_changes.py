@@ -44,6 +44,7 @@ class EmailChangeService:
         emails: EmailSender,
         webhooks: WebhookService | None = None,
     ) -> None:
+        """Connect the user, request, email, and optional webhook services."""
         self._users = users
         self._changes = changes
         self._emails = emails

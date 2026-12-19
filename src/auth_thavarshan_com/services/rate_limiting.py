@@ -1,11 +1,11 @@
 """Fixed-window rate limiting and login lockout.
 
-Counters live in D1 and are incremented with a single atomic upsert,
-so the limit holds across workers and under concurrency. Every
-attempt (successful or not) counts toward the per-IP and per-email
-attempt limits, which bounds credential stuffing and Argon2id CPU
-exhaustion; repeated credential failures additionally trip a
-temporary per-account lockout that a successful login clears.
+Counters live in D1. One atomic upsert increments each counter.
+This enforces limits across workers and concurrent requests.
+Every attempt counts, whether it succeeds or fails.
+Per-IP and per-email limits help prevent credential stuffing and CPU exhaustion.
+Repeated credential failures also lock the account temporarily.
+A successful login clears the lockout.
 
 All limits are configurable via environment variables; invalid or
 non-positive values fall back to the defaults.
@@ -61,6 +61,7 @@ class RateLimitService:
     """Enforce per-IP/per-email attempt limits and login lockout."""
 
     def __init__(self, limits: RateLimitRepository, env: Any) -> None:
+        """Set the rate-limit repository and Worker time windows."""
         self._limits = limits
         self._window_seconds = _config_int(env, "RATE_LIMIT_WINDOW_SECONDS", 60)
         self._login_ip_max = _config_int(env, "RATE_LIMIT_LOGIN_IP_MAX", 10)

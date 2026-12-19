@@ -52,6 +52,7 @@ class ProfileService:
         webhooks: WebhookService | None = None,
         emails: EmailSender | None = None,
     ) -> None:
+        """Connect profile storage with optional notifications."""
         self._users = users
         self._webhooks = webhooks
         self._emails = emails

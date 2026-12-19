@@ -1,7 +1,7 @@
 """Ed25519 key parsing, configuration, and verification-key management.
 
-The active private key is paired with its public key, and additional public
-keys remain available so tokens signed before a rotation can still be checked.
+The active private key has a paired public key.
+Keep older public keys available to verify tokens after rotation.
 """
 
 from __future__ import annotations

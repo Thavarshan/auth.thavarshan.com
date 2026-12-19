@@ -39,6 +39,7 @@ class UserManagementService:
         users: UserRepository,
         webhooks: WebhookService | None = None,
     ) -> None:
+        """Connect user storage with optional lifecycle webhooks."""
         self._users = users
         self._webhooks = webhooks
 

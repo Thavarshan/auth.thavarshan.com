@@ -1,8 +1,8 @@
 """Contract for the subset of a D1 prepared statement used by this service.
 
-Cloudflare's binding exposes more methods than the application needs. This
-protocol documents the exact surface repositories rely on, which keeps the
-adapters small and makes the local SQLite test double straightforward to build.
+Cloudflare's binding exposes methods that the application does not need.
+This protocol documents the methods repositories use. It keeps adapters small
+and makes the local SQLite test double easy to build.
 """
 
 from __future__ import annotations

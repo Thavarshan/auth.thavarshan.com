@@ -9,7 +9,7 @@ class LogoutRequest(BaseModel):
     """Logout input accepted by ``POST /v1/logout``.
 
     A refresh token identifies the session to revoke. The length bounds reject
-    obviously malformed input before it reaches the repository.
+        clearly malformed input before it reaches the repository.
     """
 
     model_config = ConfigDict(extra="forbid")

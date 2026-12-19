@@ -1,9 +1,8 @@
 """Small helpers around the Cloudflare D1 binding.
 
-Repositories depend on these functions instead of importing D1-specific types
-directly. That keeps SQL execution, result conversion, and batch behavior in one
-place and makes the repositories straightforward to test with the local SQLite
-adapter.
+Repositories use these functions instead of importing D1-specific types.
+This module handles SQL execution, result conversion, and batch behavior.
+The local SQLite adapter makes repositories easy to test.
 """
 
 from __future__ import annotations
@@ -79,9 +78,9 @@ async def execute_batch(
 ) -> list[Any]:
     """Execute prepared statements atomically in one D1 batch.
 
-    D1 runs a batch inside a transaction. Callers use this for invariants that
-    must succeed or fail together, such as consuming a token and verifying the
-    matching user.
+    D1 runs each batch inside a transaction.
+    Use this for operations that must succeed or fail together.
+    For example, consume a token and verify its user in one batch.
     """
     results = await db.batch(list(statements))
     return list(to_python(results))
