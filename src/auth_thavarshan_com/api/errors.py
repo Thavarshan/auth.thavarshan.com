@@ -58,6 +58,7 @@ class ErrorHandler:
         return JSONResponse(
             status_code=exc.status_code,
             content=error_payload(exc.code, exc.message),
+            headers=exc.headers or None,
         )
 
     async def handle_validation_error(

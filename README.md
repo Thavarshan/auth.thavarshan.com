@@ -51,7 +51,8 @@ email protocols, and D1 access uses parameterized prepared statements.
 │   ├── 0001_initial.sql
 │   ├── 0002_admin.sql
 │   ├── 0003_username.sql
-│   └── 0004_webhooks.sql
+│   ├── 0004_webhooks.sql
+│   └── 0005_rate_limits.sql
 ├── pyproject.toml
 ├── scripts/
 │   └── seed_admin.py
@@ -171,6 +172,12 @@ values must be set as Worker secrets with `pywrangler secret put`.
 | `EMAIL_FROM` | Production | Verified sender address. |
 | `EMAIL_VERIFICATION_URL` | No | Frontend route that consumes the verification token. Set this explicitly; the API does not serve a verification page. Defaults to `https://auth.thavarshan.com/verify-email`. |
 | `WEBHOOK_URLS` | No | Comma-separated lifecycle webhook endpoint URLs. Empty disables webhook delivery. |
+| `RATE_LIMIT_WINDOW_SECONDS` | No | Fixed rate-limit window for all routes. Default `60`. |
+| `RATE_LIMIT_LOGIN_IP_MAX` / `RATE_LIMIT_LOGIN_EMAIL_MAX` | No | Login attempts per window per IP / per email. Defaults `10` / `5`. |
+| `RATE_LIMIT_REGISTER_IP_MAX` / `RATE_LIMIT_REGISTER_EMAIL_MAX` | No | Registration attempts per window per IP / per email. Defaults `5` / `5`. |
+| `RATE_LIMIT_REFRESH_IP_MAX` | No | Refresh attempts per window per IP. Default `30`. |
+| `RATE_LIMIT_VERIFY_IP_MAX` | No | Email-verification attempts per window per IP. Default `10`. |
+| `RATE_LIMIT_LOGIN_LOCKOUT_THRESHOLD` / `RATE_LIMIT_LOGIN_LOCKOUT_WINDOW_SECONDS` | No | Consecutive login failures triggering lockout / lockout window. Defaults `10` / `900`. |
 
 In development, `EMAIL_VERIFICATION_URL` is logged with the verification token
 and `email_verification_sent` is returned as `false`. Never use development
@@ -236,6 +243,8 @@ Do not apply remote migrations until the target database is confirmed.
 - `webhook_deliveries`: outbound webhook outbox — event id/type, endpoint
   URL, JSON payload, delivery status (`pending`/`delivered`/`dead`),
   attempts, next-attempt time, and last error.
+- `rate_limit_counters`: fixed-window counters keyed by route, dimension,
+  and hashed IP/email (one row per key).
 
 Foreign keys are enabled and cascading deletes are used for user-owned rows.
 Admin accounts are protected by triggers from deletion, deactivation, and
@@ -453,16 +462,16 @@ sufficient. This does not prove that the Workers Free plan is sufficient.
 
 ### Rate limiting
 
-Application-level rate limiting is intentionally not implemented. Use
-Cloudflare WAF rate-limiting rules for at least:
-
-- `POST /v1/register`
-- `POST /v1/login`
-- `POST /v1/refresh`
-- `POST /v1/verify-email`
-
-Consider combining IP and account/email-based limits. Do not rely on the
-application for brute-force protection.
+Fixed-window limits are enforced in the application using D1 counters
+with atomic upserts, shared across workers. `POST /v1/login`,
+`POST /v1/register`, `POST /v1/refresh`, and `POST /v1/verify-email`
+are limited per `CF-Connecting-IP` (client-supplied forwarding headers
+are ignored) and, where an email is available, per normalized email.
+Every attempt counts; exceeding a limit returns `429 rate_limited`
+with `Retry-After`. Repeated login failures lock the account for
+15 minutes by default (10 failures), cleared by a successful login.
+Limits are configurable via `RATE_LIMIT_*` environment variables.
+Cloudflare WAF rules can still be layered on top as an outer defense.
 
 ### CORS
 
@@ -493,8 +502,8 @@ uv run pytest
 
 Current local results:
 
-- `181 passed`
-- Coverage `95.96%` with a required minimum of `90%`
+- `193 passed`
+- Coverage `96.08%` with a required minimum of `90%`
 - Ruff checks pass
 - Ruff format check passes
 - Pyright reports `0 errors`

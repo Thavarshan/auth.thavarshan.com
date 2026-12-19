@@ -11,6 +11,9 @@ from typing import TYPE_CHECKING, Any
 
 from auth_thavarshan_com.api import dependencies
 from auth_thavarshan_com.contracts.protocols.email_sender import EmailSender
+from auth_thavarshan_com.contracts.protocols.rate_limit_repository import (
+    RateLimitRepository,
+)
 from auth_thavarshan_com.contracts.protocols.session_repository import (
     SessionRepository,
 )
@@ -22,6 +25,9 @@ from auth_thavarshan_com.contracts.protocols.verification_repository import (
 )
 from auth_thavarshan_com.contracts.protocols.webhook_repository import (
     WebhookRepository,
+)
+from auth_thavarshan_com.repositories.d1_rate_limit_repository import (
+    D1RateLimitRepository,
 )
 from auth_thavarshan_com.repositories.d1_session_repository import (
     D1SessionRepository,
@@ -36,6 +42,7 @@ from auth_thavarshan_com.repositories.d1_webhook_repository import (
 from auth_thavarshan_com.services.access_tokens import AccessTokenService
 from auth_thavarshan_com.services.authentication import AuthenticationService
 from auth_thavarshan_com.services.profile import ProfileService
+from auth_thavarshan_com.services.rate_limiting import RateLimitService
 from auth_thavarshan_com.services.registration import RegistrationService
 from auth_thavarshan_com.services.resend_email_sender import ResendEmailSender
 from auth_thavarshan_com.services.sessions import SessionService
@@ -74,6 +81,11 @@ def _email_sender(request: Request) -> EmailSender:
 def _access_token_service(request: Request) -> AccessTokenService:
     """Build the token service from the request's Worker environment."""
     return AccessTokenService(dependencies.get_env(request))
+
+
+def _rate_limit_repository(request: Request) -> RateLimitRepository:
+    """Build the rate-limit repository for the request's D1 database."""
+    return D1RateLimitRepository(dependencies.get_db(request))
 
 
 def _webhook_repository(request: Request) -> WebhookRepository:
@@ -143,6 +155,14 @@ def register_services(container: ServiceContainer) -> None:
             container.resolve(EmailSender, request),
         )
 
+    def rate_limit_service(request: Request) -> RateLimitService:
+        return RateLimitService(
+            container.resolve(RateLimitRepository, request),
+            dependencies.get_env(request),
+        )
+
+    container.bind(RateLimitRepository, _rate_limit_repository)
+    container.bind(RateLimitService, rate_limit_service)
     container.bind(WebhookRepository, _webhook_repository)
     container.bind(WebhookService, _webhook_service)
     container.bind(UserRepository, _user_repository)

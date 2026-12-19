@@ -124,6 +124,7 @@ Validation errors include a `fields` array:
 | `payload_too_large`            | `413`       | Request body exceeds 16 KiB.                                                        |
 | `email_in_use`                 | `409`       | An account with this email already exists.                                          |
 | `username_in_use`              | `409`       | The requested username is already taken by another account.                         |
+| `rate_limited`                 | `429`       | Too many attempts for this IP/email; see `Retry-After`.                             |
 | `email_delivery_failed`        | `503`       | Verification email could not be sent.                                               |
 | `invalid_verification_token`   | `400`       | Verification token is invalid, expired, or already used.                            |
 | `invalid_credentials`          | `401`       | Email or password is incorrect.                                                     |
@@ -148,6 +149,7 @@ Validation errors include a `fields` array:
 | `409 Conflict`              | Duplicate email or username.                              |
 | `413 Payload Too Large`     | Body exceeds the limit.                                   |
 | `422 Unprocessable Entity`  | Validation failure.                                       |
+| `429 Too Many Requests`     | Rate limit or login lockout; see `Retry-After`.           |
 | `500 Internal Server Error` | Unexpected failure.                                       |
 | `503 Service Unavailable`   | Email delivery is unavailable or misconfigured.           |
 
@@ -310,6 +312,7 @@ curl -X POST https://auth.thavarshan.com/v1/register \
 | Status  | Code                      | Cause                                 |
 | ------- | ------------------------- | ------------------------------------- |
 | `409` | `email_in_use`          | Email already registered.             |
+| `429` | `rate_limited`          | Registration attempt limit exceeded.  |
 | `413` | `payload_too_large`     | Body exceeds 16 KiB.                  |
 | `422` | `validation_error`      | Invalid or unknown fields.            |
 | `503` | `email_delivery_failed` | Verification email could not be sent. |
@@ -363,6 +366,7 @@ curl -X POST https://auth.thavarshan.com/v1/verify-email \
 | Status  | Code                           | Cause                                       |
 | ------- | ------------------------------ | ------------------------------------------- |
 | `400` | `invalid_verification_token` | Token is unknown, expired, or already used. |
+| `429` | `rate_limited`          | Verification attempt limit exceeded.  |
 | `413` | `payload_too_large`          | Body exceeds 16 KiB.                        |
 | `422` | `validation_error`           | Missing or malformed token field.           |
 
@@ -412,6 +416,7 @@ curl -X POST https://auth.thavarshan.com/v1/login \
 | Status  | Code                    | Cause                           |
 | ------- | ----------------------- | ------------------------------- |
 | `401` | `invalid_credentials` | Email or password is incorrect. |
+| `429` | `rate_limited`          | Login attempt limit or lockout.       |
 | `403` | `email_not_verified`  | Email has not been verified.    |
 | `403` | `account_inactive`    | Account is deactivated.         |
 | `413` | `payload_too_large`   | Body exceeds 16 KiB.            |
@@ -463,6 +468,7 @@ curl -X POST https://auth.thavarshan.com/v1/refresh \
 | Status  | Code                      | Cause                                                                       |
 | ------- | ------------------------- | --------------------------------------------------------------------------- |
 | `401` | `invalid_refresh_token` | Token is unknown, expired, revoked, reused, or belongs to an inactive user. |
+| `429` | `rate_limited`          | Refresh attempt limit exceeded.       |
 | `413` | `payload_too_large`     | Body exceeds 16 KiB.                                                        |
 | `422` | `validation_error`      | Missing or malformed token field.                                           |
 
@@ -1047,10 +1053,34 @@ The API does not use cookies or credentials.
 
 ## Rate limiting
 
-The application does not implement rate limiting. Use Cloudflare WAF
-rate-limiting rules for registration, login, refresh, and verification
-endpoints. Apply limits per IP and, where appropriate, per normalized email or
-account.
+Sensitive endpoints are rate limited in the application with fixed
+windows backed by D1 counters (atomic upserts, shared across
+workers). Every attempt counts, successful or not. Exceeding a limit
+returns `429` with code `rate_limited` and a `Retry-After` header
+(seconds until the current window resets):
+
+| Endpoint          | Per IP | Per normalized email |
+| ----------------- | ------ | -------------------- |
+| `POST /v1/login`  | 10/min | 5/min                |
+| `POST /v1/register` | 5/min | 5/min              |
+| `POST /v1/refresh`  | 30/min | —                  |
+| `POST /v1/verify-email` | 10/min | —              |
+
+Additionally, repeated login failures lock the account temporarily:
+after 10 credential failures within 15 minutes, further login
+attempts for that normalized email return `429` until the lockout
+window ends. A successful login clears the failure counter.
+
+- Client IP is read from `CF-Connecting-IP` (set by Cloudflare and not
+  client-spoofable); `X-Forwarded-For` and similar client-supplied
+  headers are ignored. IPs and emails are stored only as SHA-256
+  hashes in counter keys.
+- All limits are configurable via `RATE_LIMIT_*` environment variables
+  (see the README environment table); invalid values fall back to the
+  defaults above.
+- Rate-limited requests are logged as `auth.rate_limited` events.
+- WAF rules remain a useful outer layer, but brute-force protection
+  no longer depends on them.
 
 ## Versioning
 

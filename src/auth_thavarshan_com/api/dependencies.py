@@ -17,6 +17,7 @@ from auth_thavarshan_com.contracts.errors.token_error import TokenError
 from auth_thavarshan_com.services.access_tokens import AccessTokenService
 from auth_thavarshan_com.services.authentication import AuthenticationService
 from auth_thavarshan_com.services.profile import ProfileService
+from auth_thavarshan_com.services.rate_limiting import RateLimitService
 from auth_thavarshan_com.services.registration import RegistrationService
 from auth_thavarshan_com.services.sessions import SessionService
 from auth_thavarshan_com.services.verification import VerificationService
@@ -118,6 +119,14 @@ async def current_user_id(request: Request) -> str:
     return str(payload["sub"])
 
 
+def get_rate_limit_service(request: Request) -> RateLimitService:
+    """Resolve the rate-limit service for this request."""
+    return cast(
+        "RateLimitService",
+        get_container(request).resolve(RateLimitService, request),
+    )
+
+
 CurrentUser = Annotated[str, Depends(current_user_id)]
 AccessTokenServiceDep = Annotated[
     AccessTokenService, Depends(get_access_token_service)
@@ -133,3 +142,6 @@ VerificationServiceDep = Annotated[
     VerificationService, Depends(get_verification_service)
 ]
 ProfileServiceDep = Annotated[ProfileService, Depends(get_profile_service)]
+RateLimitServiceDep = Annotated[
+    RateLimitService, Depends(get_rate_limit_service)
+]

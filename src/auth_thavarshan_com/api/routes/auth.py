@@ -6,12 +6,13 @@ translate domain exceptions into the stable public API error contract.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Request, Response
 
 from auth_thavarshan_com.api.dependencies import (
     AccessTokenServiceDep,
     AuthenticationServiceDep,
     CurrentUser,
+    RateLimitServiceDep,
     RegistrationServiceDep,
     SessionServiceDep,
     VerificationServiceDep,
@@ -44,6 +45,32 @@ from auth_thavarshan_com.core.validation import normalize_email
 router = APIRouter()
 
 
+def _client_ip(request: Request) -> str:
+    """Resolve the client address for rate limiting.
+
+    Behind Cloudflare the client IP is ``CF-Connecting-IP``, which the
+    edge sets and clients cannot spoof; client-supplied forwarding
+    headers such as ``X-Forwarded-For`` are deliberately ignored. The
+    ASGI client host is only a fallback for local development.
+    """
+    forwarded = request.headers.get("cf-connecting-ip", "").strip()
+    if forwarded:
+        return forwarded
+    if request.client is not None:
+        return request.client.host
+    return "unknown"
+
+
+def _rate_limited(retry_after: int) -> ApiError:
+    """Build the 429 error carrying the ``Retry-After`` header."""
+    return ApiError(
+        429,
+        "rate_limited",
+        "Too many attempts; please try again later",
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
 @router.post(
     "/v1/register",
     response_model=RegisterResponse,
@@ -51,9 +78,16 @@ router = APIRouter()
 )
 async def register(
     body: RegisterRequest,
+    request: Request,
     registration_service: RegistrationServiceDep,
+    rate_limiter: RateLimitServiceDep,
 ) -> RegisterResponse:
     """Register an unverified account and send a verification email."""
+    retry_after = await rate_limiter.check_register(
+        _client_ip(request), normalize_email(str(body.email))
+    )
+    if retry_after is not None:
+        raise _rate_limited(retry_after)
     try:
         user, sent = await registration_service.register(
             first_name=body.first_name,
@@ -93,9 +127,14 @@ async def register(
 @router.post("/v1/verify-email", response_model=MessageResponse)
 async def verify_email_endpoint(
     body: VerifyEmailRequest,
+    request: Request,
     verification_service: VerificationServiceDep,
+    rate_limiter: RateLimitServiceDep,
 ) -> MessageResponse:
     """Consume a one-time email verification token."""
+    retry_after = await rate_limiter.check_verify_email(_client_ip(request))
+    if retry_after is not None:
+        raise _rate_limited(retry_after)
     try:
         await verification_service.verify_email(body.token)
     except InvalidVerificationTokenError as exc:
@@ -110,16 +149,23 @@ async def verify_email_endpoint(
 @router.post("/v1/login", response_model=TokenResponse)
 async def login(
     body: LoginRequest,
+    request: Request,
     authentication_service: AuthenticationServiceDep,
     token_service: AccessTokenServiceDep,
+    rate_limiter: RateLimitServiceDep,
 ) -> TokenResponse:
     """Authenticate an eligible user and issue a new token pair."""
+    email = normalize_email(str(body.email))
+    retry_after = await rate_limiter.check_login(_client_ip(request), email)
+    if retry_after is not None:
+        raise _rate_limited(retry_after)
     try:
         user, refresh_token = await authentication_service.authenticate(
-            email=str(body.email),
+            email=email,
             password=body.password,
         )
     except InvalidCredentialsError as exc:
+        await rate_limiter.record_login_failure(email)
         raise ApiError(
             401, "invalid_credentials", "Invalid email or password"
         ) from exc
@@ -129,6 +175,7 @@ async def login(
         raise ApiError(
             403, "email_not_verified", "Email address is not verified"
         ) from exc
+    await rate_limiter.record_login_success(email)
     access_token, expires_in = token_service.sign(str(user["id"]))
     return TokenResponse(
         access_token=access_token,
@@ -140,10 +187,15 @@ async def login(
 @router.post("/v1/refresh", response_model=TokenResponse)
 async def refresh(
     body: RefreshRequest,
+    request: Request,
     session_service: SessionServiceDep,
     token_service: AccessTokenServiceDep,
+    rate_limiter: RateLimitServiceDep,
 ) -> TokenResponse:
     """Rotate the supplied refresh token and return a new token pair."""
+    retry_after = await rate_limiter.check_refresh(_client_ip(request))
+    if retry_after is not None:
+        raise _rate_limited(retry_after)
     try:
         user_id, refresh_token = await session_service.rotate_refresh_token(
             body.refresh_token

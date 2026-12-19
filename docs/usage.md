@@ -493,21 +493,18 @@ tokens with the `Authorization` header and JSON request bodies.
 
 ## Rate limiting
 
-Application-level rate limiting is not implemented. Use Cloudflare WAF
-rate-limiting rules for at least:
+Application-level fixed-window limits (D1 counters, atomic upserts)
+protect `POST /v1/login`, `POST /v1/register`, `POST /v1/refresh`, and
+`POST /v1/verify-email` per client IP and, where an email is available,
+per normalized email. Repeated login failures also lock the account
+temporarily. Exceeding a limit returns `429 rate_limited` with
+`Retry-After`. Defaults and the `RATE_LIMIT_*` overrides are documented
+in the [API Reference](api.md#rate-limiting).
 
-- `POST /v1/register`
-- `POST /v1/login`
-- `POST /v1/refresh`
-- `POST /v1/verify-email`
-
-Recommended dimensions:
-
-- Per IP address.
-- Per normalized email or account identifier where appropriate.
-- Per endpoint and HTTP method.
-
-Do not rely on the application for brute-force protection.
+Client IP comes from `CF-Connecting-IP`; client-supplied forwarding
+headers are ignored. Cloudflare WAF rules can still be layered on top
+as an outer defense, but are no longer required for brute-force
+protection.
 
 ## Secrets and key rotation
 
@@ -600,7 +597,8 @@ deploy.
    - `JWT_ACTIVE_KID`
    - `JWT_ADDITIONAL_PUBLIC_KEYS`
 5. Confirm the custom domain route and Cloudflare zone.
-6. Configure WAF rate limiting.
+6. Optionally configure WAF rate limiting as an outer layer (the
+   application enforces its own per-IP/per-email limits).
 7. Deploy:
 
    ```bash
@@ -660,7 +658,7 @@ manual `pywrangler deploy` path remains available for break-glass deployments.
 - [ ] Resend sender domain verified.
 - [ ] `EMAIL_VERIFICATION_URL` points to a real frontend route.
 - [ ] `CORS_ALLOW_ORIGINS` contains exact production origins.
-- [ ] WAF rate limits configured.
+- [ ] WAF rate limits configured (optional outer layer).
 - [ ] Custom domain resolves over HTTPS.
 - [ ] `/health` returns `200`.
 - [ ] `/.well-known/jwks.json` returns the expected key.
@@ -765,7 +763,6 @@ The following are intentionally out of scope for v1:
 - Email address changes.
 - Password changes.
 - Admin/user-management API.
-- Application-level rate limiting.
 - Access-token revocation before expiry.
 - Pagination or bulk user listing.
 - Idempotency keys.
