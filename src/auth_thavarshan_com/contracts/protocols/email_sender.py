@@ -26,3 +26,25 @@ class EmailSender(Protocol):
             when development mode intentionally skipped delivery.
         """
         ...
+
+    async def send_account_email(
+        self,
+        *,
+        to_email: str,
+        kind: str,
+        changed_fields: tuple[str, ...] = (),
+    ) -> bool:
+        """Send an account notice (welcome, profile updated, deleted).
+
+        Args:
+            to_email: Recipient address.
+            kind: One of ``welcome``, ``profile_updated``, or
+                ``account_deleted``.
+            changed_fields: Profile fields a ``profile_updated``
+                notice should name.
+
+        Returns:
+            ``True`` when submitted to the provider, or ``False``
+            when development mode intentionally skipped delivery.
+        """
+        ...

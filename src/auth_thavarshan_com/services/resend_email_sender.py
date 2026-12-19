@@ -24,3 +24,18 @@ class ResendEmailSender:
         return await email_delivery.send_verification_email(
             self._env, to_email=to_email, token=token
         )
+
+    async def send_account_email(
+        self,
+        *,
+        to_email: str,
+        kind: str,
+        changed_fields: tuple[str, ...] = (),
+    ) -> bool:
+        """Deliver an account notice and report whether it was sent."""
+        return await email_delivery.send_account_email(
+            self._env,
+            to_email=to_email,
+            kind=kind,
+            changed_fields=changed_fields,
+        )

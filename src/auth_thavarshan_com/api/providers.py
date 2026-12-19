@@ -6,7 +6,8 @@ then compose repositories and services at the API boundary.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import logging
+from typing import TYPE_CHECKING, Any
 
 from auth_thavarshan_com.api import dependencies
 from auth_thavarshan_com.contracts.protocols.email_sender import EmailSender
@@ -19,12 +20,18 @@ from auth_thavarshan_com.contracts.protocols.user_repository import (
 from auth_thavarshan_com.contracts.protocols.verification_repository import (
     VerificationRepository,
 )
+from auth_thavarshan_com.contracts.protocols.webhook_repository import (
+    WebhookRepository,
+)
 from auth_thavarshan_com.repositories.d1_session_repository import (
     D1SessionRepository,
 )
 from auth_thavarshan_com.repositories.d1_user_repository import D1UserRepository
 from auth_thavarshan_com.repositories.d1_verification_repository import (
     D1VerificationRepository,
+)
+from auth_thavarshan_com.repositories.d1_webhook_repository import (
+    D1WebhookRepository,
 )
 from auth_thavarshan_com.services.access_tokens import AccessTokenService
 from auth_thavarshan_com.services.authentication import AuthenticationService
@@ -33,6 +40,10 @@ from auth_thavarshan_com.services.registration import RegistrationService
 from auth_thavarshan_com.services.resend_email_sender import ResendEmailSender
 from auth_thavarshan_com.services.sessions import SessionService
 from auth_thavarshan_com.services.verification import VerificationService
+from auth_thavarshan_com.services.webhooks import (
+    WebhookService,
+    webhook_urls,
+)
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -65,6 +76,31 @@ def _access_token_service(request: Request) -> AccessTokenService:
     return AccessTokenService(dependencies.get_env(request))
 
 
+def _webhook_repository(request: Request) -> WebhookRepository:
+    """Build the webhook outbox repository for the request's D1 database."""
+    return D1WebhookRepository(dependencies.get_db(request))
+
+
+def _webhook_service(request: Request) -> WebhookService:
+    """Build the webhook emitter from the request's configured URLs."""
+    return WebhookService(
+        _webhook_repository(request),
+        urls=webhook_urls(dependencies.get_env(request)),
+    )
+
+
+async def run_webhook_delivery(env: Any) -> None:
+    """Deliver due webhooks; invoked by the Worker's scheduled handler."""
+    db = getattr(env, "DB", None)
+    if db is None:
+        logging.getLogger(__name__).error(
+            "Webhook delivery skipped: D1 binding DB is unavailable"
+        )
+        return
+    service = WebhookService(D1WebhookRepository(db), urls=webhook_urls(env))
+    await service.deliver_due(env)
+
+
 def register_services(container: ServiceContainer) -> None:
     """Register repository, email, and business-service factories.
 
@@ -73,7 +109,10 @@ def register_services(container: ServiceContainer) -> None:
     """
 
     def session_service(request: Request) -> SessionService:
-        return SessionService(container.resolve(SessionRepository, request))
+        return SessionService(
+            container.resolve(SessionRepository, request),
+            container.resolve(WebhookService, request),
+        )
 
     def authentication_service(request: Request) -> AuthenticationService:
         return AuthenticationService(
@@ -86,16 +125,26 @@ def register_services(container: ServiceContainer) -> None:
             container.resolve(UserRepository, request),
             container.resolve(VerificationRepository, request),
             container.resolve(EmailSender, request),
+            container.resolve(WebhookService, request),
         )
 
     def verification_service(request: Request) -> VerificationService:
         return VerificationService(
-            container.resolve(VerificationRepository, request)
+            container.resolve(VerificationRepository, request),
+            container.resolve(UserRepository, request),
+            container.resolve(WebhookService, request),
+            container.resolve(EmailSender, request),
         )
 
     def profile_service(request: Request) -> ProfileService:
-        return ProfileService(container.resolve(UserRepository, request))
+        return ProfileService(
+            container.resolve(UserRepository, request),
+            container.resolve(WebhookService, request),
+            container.resolve(EmailSender, request),
+        )
 
+    container.bind(WebhookRepository, _webhook_repository)
+    container.bind(WebhookService, _webhook_service)
     container.bind(UserRepository, _user_repository)
     container.bind(SessionRepository, _session_repository)
     container.bind(VerificationRepository, _verification_repository)

@@ -41,6 +41,7 @@ if TYPE_CHECKING:
         UserRepository,
         VerificationRepository,
     )
+    from auth_thavarshan_com.services.webhooks import WebhookService
 
 
 class RegistrationService:
@@ -55,10 +56,12 @@ class RegistrationService:
         users: UserRepository,
         verifications: VerificationRepository,
         email_sender: EmailSender,
+        webhooks: WebhookService | None = None,
     ) -> None:
         self._users = users
         self._verifications = verifications
         self._email_sender = email_sender
+        self._webhooks = webhooks
 
     async def register(
         self,
@@ -121,6 +124,8 @@ class RegistrationService:
         user = await self._users.get_public(user_id)
         if user is None:
             raise RuntimeError("User disappeared after creation")
+        if self._webhooks is not None:
+            await self._webhooks.emit("user.created", dict(user))
         return dict(user), sent
 
     async def _available_username(

@@ -24,6 +24,17 @@ try:
 except ModuleNotFoundError:
     Default: Any = None
 else:
-    Default = asgi.entrypoint(app)
+
+    class Default(asgi.entrypoint(app)):  # type: ignore[valid-type, misc]
+        """ASGI entrypoint plus the cron handler for webhook delivery."""
+
+        async def scheduled(self, event: Any) -> None:
+            """Deliver due webhook outbox rows (see wrangler crons)."""
+            from auth_thavarshan_com.api.providers import (
+                run_webhook_delivery,
+            )
+
+            await run_webhook_delivery(getattr(self, "env", None))
+
 
 __all__ = ["Default", "app"]

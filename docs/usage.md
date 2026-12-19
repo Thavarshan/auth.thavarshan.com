@@ -703,6 +703,24 @@ weak, but the account is still seeded.
 and, in production, verifies email delivery is configured, returning
 `503` when either fails.
 
+### Webhooks
+
+Set `WEBHOOK_URLS` (comma-separated) to receive signed lifecycle events
+(`user.created`, `user.verified`, `user.updated`, `user.deleted`,
+`session.revoked`). Deliveries are queued in the `webhook_deliveries`
+D1 table and sent by the per-minute cron trigger with exponential
+backoff (dead-lettered after 8 attempts). Inspect pending/dead
+deliveries with:
+
+```bash
+uv run pywrangler d1 execute auth-thavarshan-com --remote \
+  --command "SELECT event_type, status, attempts, next_attempt_at, last_error FROM webhook_deliveries WHERE status != 'delivered' ORDER BY created_at"
+```
+
+Verify signatures with the public key selected by `kid` from
+`/.well-known/jwks.json` over `"<timestamp>.<body>"`; dedupe on the
+payload `id`. See the [API Reference](api.md#webhooks).
+
 ### JWKS
 
 `GET /.well-known/jwks.json` returns the active and additional public keys.

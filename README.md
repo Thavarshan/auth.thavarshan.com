@@ -50,7 +50,8 @@ email protocols, and D1 access uses parameterized prepared statements.
 ├── migrations/
 │   ├── 0001_initial.sql
 │   ├── 0002_admin.sql
-│   └── 0003_username.sql
+│   ├── 0003_username.sql
+│   └── 0004_webhooks.sql
 ├── pyproject.toml
 ├── scripts/
 │   └── seed_admin.py
@@ -169,6 +170,7 @@ values must be set as Worker secrets with `pywrangler secret put`.
 | `RESEND_API_KEY` | Production | Resend API key. |
 | `EMAIL_FROM` | Production | Verified sender address. |
 | `EMAIL_VERIFICATION_URL` | No | Frontend route that consumes the verification token. Set this explicitly; the API does not serve a verification page. Defaults to `https://auth.thavarshan.com/verify-email`. |
+| `WEBHOOK_URLS` | No | Comma-separated lifecycle webhook endpoint URLs. Empty disables webhook delivery. |
 
 In development, `EMAIL_VERIFICATION_URL` is logged with the verification token
 and `email_verification_sent` is returned as `false`. Never use development
@@ -231,6 +233,9 @@ Do not apply remote migrations until the target database is confirmed.
   revocation, replacement session, user foreign key.
 - `email_verification_tokens`: single-use SHA-256 token hash, expiry, used
   timestamp, user foreign key.
+- `webhook_deliveries`: outbound webhook outbox — event id/type, endpoint
+  URL, JSON payload, delivery status (`pending`/`delivered`/`dead`),
+  attempts, next-attempt time, and last error.
 
 Foreign keys are enabled and cascading deletes are used for user-owned rows.
 Admin accounts are protected by triggers from deletion, deactivation, and
@@ -392,6 +397,16 @@ trivial D1 query and, in production, confirms email delivery is
 configured; it returns `503` with per-check status when either fails,
 so uptime monitors can detect dependency outages.
 
+Account lifecycle events are also delivered as Ed25519-signed webhooks
+(`user.created`, `user.verified`, `user.updated`, `user.deleted`,
+`session.revoked`) to the comma-separated `WEBHOOK_URLS` endpoints.
+Deliveries are persisted in a D1 outbox and sent by the per-minute cron
+handler with exponential-backoff retries (dead-lettered after 8
+attempts); consumers verify signatures with the JWKS public keys and
+dedupe on the payload event `id`. Welcome, profile-updated, and
+account-deleted emails are sent best-effort alongside the existing
+verification email.
+
 Security-relevant outcomes are structured log events (queryable in
 Workers Logs or a Logpush export): `auth.login_succeeded`,
 `auth.login_failed` (by reason and email fingerprint), 
@@ -478,8 +493,8 @@ uv run pytest
 
 Current local results:
 
-- `163 passed`
-- Coverage `97.95%` with a required minimum of `90%`
+- `181 passed`
+- Coverage `95.96%` with a required minimum of `90%`
 - Ruff checks pass
 - Ruff format check passes
 - Pyright reports `0 errors`

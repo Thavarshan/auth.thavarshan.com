@@ -33,6 +33,7 @@ the [Usage Guide](usage.md) are the API contract.
 - [Validation rules](#validation-rules)
 - [Tokens](#tokens)
 - [Observability](#observability)
+- [Webhooks](#webhooks)
 - [Security headers](#security-headers)
 - [CORS](#cors)
 - [Rate limiting](#rate-limiting)
@@ -930,6 +931,86 @@ Notes:
 - To count events in Workers Logs, filter on the event name (for
   example message contains `auth.login_failed`) and group by
   `reason` or `email_hash`.
+
+## Webhooks
+
+Account lifecycle events are delivered to configured consumer endpoints
+as signed HTTP POSTs. Delivery is asynchronous and at-least-once via a
+D1 outbox: events are persisted during the originating request and
+sent by a scheduled handler that runs every minute.
+
+**Configuration:** set `WEBHOOK_URLS` to a comma-separated list of
+endpoint URLs. When unset or empty, no deliveries are queued.
+Deliveries are attempted per URL independently, so the same event ID
+appears in one delivery per endpoint.
+
+**Event catalog:**
+
+| Type                  | When                                                        | `data` contents                                  |
+| --------------------- | ----------------------------------------------------------- | ------------------------------------------------ |
+| `user.created`        | Registration completes (verification email sent).           | Public user profile (as in `UserResponse`).      |
+| `user.verified`       | Email verification succeeds.                                | Public user profile.                             |
+| `user.updated`        | `PATCH /v1/me` succeeds.                                    | Public user profile plus `changed_fields`.       |
+| `user.deleted`        | Account deletion succeeds.                                  | Final public user profile snapshot.              |
+| `session.revoked`     | Logout (`scope: "session"`), logout-all (`scope: "all"`), or refresh-token reuse (`scope: "family"`). | `user_id`, `scope`, `family_id` (for session/family), and optional `reason`. |
+
+`user.deactivated` is reserved for a future admin deactivation action;
+no endpoint currently deactivates accounts, so nothing emits it yet.
+
+**Payload envelope:**
+
+```json
+{
+  "id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+  "type": "user.updated",
+  "created_at": "2026-12-06T01:37:04Z",
+  "data": { "...": "public user profile" }
+}
+```
+
+The envelope `id` is the event ID: unique per event, stable across
+retries and across endpoints. Consumers must dedupe on it (delivery is
+at-least-once). `data.id` is the user ID.
+
+**Signatures:** every delivery is Ed25519-signed with the active JWT
+signing key over `"<timestamp>.<raw payload body>"`. Headers:
+
+- `Auth-Webhook-Signature: t=<unix-seconds>,kid=<kid>,v1=<base64 signature>`
+- `Auth-Webhook-Id: <event id>`
+- `Auth-Webhook-Type: <event type>`
+- `Content-Type: application/json`
+
+Verify by selecting the public key whose `kid` matches from
+`GET /.well-known/jwks.json` and checking the signature over
+`f"{t}.{body}"`; reject timestamps far from your own clock. Key
+rotation works as for access tokens: after rotation, older signatures
+remain verifiable while the old key is published in the JWKS.
+
+**Retries & retention:** failed deliveries (non-2xx or transport error)
+retry with exponential backoff — 1m, 2m, 4m, 8m, 16m, 32m, 64m (capped at
+24h) — up to 8 attempts, processed concurrently up to 5 at a time, then the
+delivery is dead-lettered. State is kept in the `webhook_deliveries` table
+(`pending`/`delivered`/`dead`, attempt count, next attempt, last error) and
+outcomes are logged as `webhook.delivered`, `webhook.delivery_failed`, and
+`webhook.delivery_dead` events. Delivered deliveries older than 14 days are
+automatically purged.
+
+## Account emails
+
+In addition to the verification email, account notices are sent via
+Resend:
+
+| Kind              | When                                  |
+| ----------------- | ------------------------------------- |
+| welcome           | Email address verification succeeds.  |
+| profile updated   | `PATCH /v1/me` succeeds.              |
+| account deleted   | Account deletion succeeds.            |
+
+Account notices are best-effort: if sending fails (for example email
+is not configured in production), the operation still succeeds and the
+failure is logged as `email.delivery_failed`. The verification email
+at registration remains fail-and-rollback. A password-changed notice
+will be added if a password-change endpoint is introduced.
 
 ## Security headers
 

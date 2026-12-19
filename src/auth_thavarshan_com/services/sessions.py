@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from auth_thavarshan_com.contracts.protocols.session_repository import (
         SessionRepository,
     )
+    from auth_thavarshan_com.services.webhooks import WebhookService
 
 
 class SessionService:
@@ -42,8 +43,13 @@ class SessionService:
     and hashing use the security token primitives.
     """
 
-    def __init__(self, sessions: SessionRepository) -> None:
+    def __init__(
+        self,
+        sessions: SessionRepository,
+        webhooks: WebhookService | None = None,
+    ) -> None:
         self._sessions = sessions
+        self._webhooks = webhooks
 
     async def start_session(
         self,
@@ -79,6 +85,16 @@ class SessionService:
         if session["revoked_at"] is not None:
             await self._sessions.revoke_family(family_id, now)
             self._reuse_detected("revoked_token_reuse", session, family_id)
+            if self._webhooks is not None:
+                await self._webhooks.emit(
+                    "session.revoked",
+                    {
+                        "user_id": str(session["user_id"]),
+                        "family_id": family_id,
+                        "scope": "family",
+                        "reason": "revoked_token_reuse",
+                    },
+                )
             raise RefreshTokenReuseError
         if str(session["expires_at"]) <= now:
             raise InvalidRefreshTokenError
@@ -98,6 +114,16 @@ class SessionService:
         if not rotated:
             await self._sessions.revoke_family(family_id, now)
             self._reuse_detected("rotation_race", session, family_id)
+            if self._webhooks is not None:
+                await self._webhooks.emit(
+                    "session.revoked",
+                    {
+                        "user_id": str(session["user_id"]),
+                        "family_id": family_id,
+                        "scope": "family",
+                        "reason": "rotation_race",
+                    },
+                )
             raise RefreshTokenReuseError
 
         return user_id, new_token
@@ -120,8 +146,24 @@ class SessionService:
 
     async def revoke_session(self, raw_token: str) -> None:
         """Revoke the matching active session, if one exists."""
-        await self._sessions.revoke(hash_token(raw_token), to_iso(utc_now()))
+        token_hash = hash_token(raw_token)
+        session = await self._sessions.find_by_token_hash(token_hash)
+        await self._sessions.revoke(token_hash, to_iso(utc_now()))
+        if session is not None and self._webhooks is not None:
+            await self._webhooks.emit(
+                "session.revoked",
+                {
+                    "user_id": str(session["user_id"]),
+                    "family_id": str(session["family_id"]),
+                    "scope": "session",
+                },
+            )
 
     async def revoke_all_sessions(self, user_id: str) -> None:
         """Revoke all active refresh sessions belonging to ``user_id``."""
         await self._sessions.revoke_all(user_id, to_iso(utc_now()))
+        if self._webhooks is not None:
+            await self._webhooks.emit(
+                "session.revoked",
+                {"user_id": user_id, "scope": "all"},
+            )

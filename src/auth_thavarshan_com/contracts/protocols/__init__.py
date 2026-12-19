@@ -14,6 +14,9 @@ from auth_thavarshan_com.contracts.protocols.user_repository import (
 from auth_thavarshan_com.contracts.protocols.verification_repository import (
     VerificationRepository,
 )
+from auth_thavarshan_com.contracts.protocols.webhook_repository import (
+    WebhookRepository,
+)
 
 __all__ = [
     "D1Statement",
@@ -22,4 +25,5 @@ __all__ = [
     "SessionRepository",
     "UserRepository",
     "VerificationRepository",
+    "WebhookRepository",
 ]

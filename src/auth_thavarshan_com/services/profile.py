@@ -6,6 +6,7 @@ mutations are restricted to active non-admin accounts where applicable.
 
 from __future__ import annotations
 
+import contextlib
 from typing import TYPE_CHECKING, Any
 
 from auth_thavarshan_com.contracts.errors.admin_protected_error import (
@@ -13,6 +14,9 @@ from auth_thavarshan_com.contracts.errors.admin_protected_error import (
 )
 from auth_thavarshan_com.contracts.errors.duplicate_username_error import (
     DuplicateUsernameError,
+)
+from auth_thavarshan_com.contracts.errors.email_delivery_error import (
+    EmailDeliveryError,
 )
 from auth_thavarshan_com.contracts.errors.inactive_account_error import (
     InactiveAccountError,
@@ -26,9 +30,13 @@ from auth_thavarshan_com.core.validation import is_unique_violation
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from auth_thavarshan_com.contracts.protocols.email_sender import (
+        EmailSender,
+    )
     from auth_thavarshan_com.contracts.protocols.user_repository import (
         UserRepository,
     )
+    from auth_thavarshan_com.services.webhooks import WebhookService
 
 
 class ProfileService:
@@ -38,8 +46,15 @@ class ProfileService:
     outside the mutable profile surface.
     """
 
-    def __init__(self, users: UserRepository) -> None:
+    def __init__(
+        self,
+        users: UserRepository,
+        webhooks: WebhookService | None = None,
+        emails: EmailSender | None = None,
+    ) -> None:
         self._users = users
+        self._webhooks = webhooks
+        self._emails = emails
 
     async def get_current_user(self, user_id: str) -> dict[str, Any]:
         """Return a public profile or raise when the account is unavailable."""
@@ -80,7 +95,18 @@ class ProfileService:
             raise
         if user is None:
             raise UserNotFoundError
-        return dict(user)
+        updated = dict(user)
+        if self._webhooks is not None:
+            await self._webhooks.emit(
+                "user.updated",
+                {**updated, "changed_fields": sorted(updates)},
+            )
+        await self._send_notice(
+            updated,
+            kind="profile_updated",
+            changed_fields=tuple(sorted(updates)),
+        )
+        return updated
 
     async def delete_current_user(self, user_id: str) -> None:
         """Delete an active user unless admin protections apply."""
@@ -93,3 +119,23 @@ class ProfileService:
             if "Cannot delete" in str(exc):
                 raise AdminProtectedError from exc
             raise
+        if self._webhooks is not None:
+            await self._webhooks.emit("user.deleted", user)
+        await self._send_notice(user, kind="account_deleted")
+
+    async def _send_notice(
+        self,
+        profile: Mapping[str, Any],
+        *,
+        kind: str,
+        changed_fields: tuple[str, ...] = (),
+    ) -> None:
+        """Best-effort account email; failures are already logged."""
+        if self._emails is None:
+            return
+        with contextlib.suppress(EmailDeliveryError):
+            await self._emails.send_account_email(
+                to_email=str(profile["email"]),
+                kind=kind,
+                changed_fields=changed_fields,
+            )

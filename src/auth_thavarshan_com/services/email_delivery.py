@@ -142,3 +142,84 @@ async def send_verification_email(
         )
         raise
     return True
+
+
+def _account_email_copy(
+    kind: str, changed_fields: tuple[str, ...]
+) -> tuple[str, str, str]:
+    """Return (subject, text, html) for an account notification email."""
+    if kind == "welcome":
+        subject = "Welcome to auth.thavarshan.com"
+        text = (
+            "Your email address has been verified and your account is "
+            "ready to use.\n\nIf you did not create this account, ignore "
+            "this message."
+        )
+    elif kind == "profile_updated":
+        subject = "Your auth.thavarshan.com profile was updated"
+        fields = ", ".join(changed_fields) or "profile"
+        text = (
+            f"Your profile was updated ({fields}).\n\nIf you did not "
+            "make this change, secure your account immediately."
+        )
+    elif kind == "account_deleted":
+        subject = "Your auth.thavarshan.com account was deleted"
+        text = (
+            "Your account has been permanently deleted, along with its "
+            "sessions and verification tokens.\n\nIf you did not request "
+            "this, contact support as soon as possible."
+        )
+    else:
+        raise ValueError(f"Unknown account email kind: {kind}")
+    html = f"<p>{text.replace(chr(10) + chr(10), '</p><p>')}</p>"
+    return subject, text, html
+
+
+async def send_account_email(
+    env: Any,
+    *,
+    to_email: str,
+    kind: str,
+    changed_fields: tuple[str, ...] = (),
+) -> bool:
+    """Send a welcome/profile/deletion notice email.
+
+    Mirrors verification delivery semantics: development mode skips
+    delivery and returns ``False``; missing production configuration
+    and transport failures raise ``EmailDeliveryError`` after logging
+    an ``email.delivery_failed`` event. Callers treat account notices
+    as best-effort and swallow that error.
+    """
+    api_key = env_value(env, "RESEND_API_KEY")
+    sender = env_value(env, "EMAIL_FROM")
+    if not api_key or not sender:
+        if is_development(env):
+            logger.info("Development account email skipped: kind=%s", kind)
+            return False
+        log_event(
+            logger,
+            "email.delivery_failed",
+            level=logging.WARNING,
+            fields={"reason": "not_configured", "kind": kind},
+        )
+        raise EmailDeliveryError("Email delivery is not configured")
+
+    subject, text, html = _account_email_copy(kind, changed_fields)
+    payload: dict[str, Any] = {
+        "from": sender,
+        "to": [to_email],
+        "subject": subject,
+        "text": text,
+        "html": html,
+    }
+    try:
+        await _post_resend(api_key, payload)
+    except EmailDeliveryError:
+        log_event(
+            logger,
+            "email.delivery_failed",
+            level=logging.WARNING,
+            fields={"reason": "transport_failed", "kind": kind},
+        )
+        raise
+    return True
