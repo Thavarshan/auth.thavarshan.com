@@ -57,6 +57,10 @@ class UserRepository(Protocol):
         """
         ...
 
+    async def bump_token_version(self, user_id: str, now: str) -> int:
+        """Increment user access-token version; return the new version."""
+        ...
+
     async def record_login(self, user_id: str, now: str) -> None:
         """Record a successful login timestamp."""
         ...

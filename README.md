@@ -52,7 +52,8 @@ email protocols, and D1 access uses parameterized prepared statements.
 │   ├── 0002_admin.sql
 │   ├── 0003_username.sql
 │   ├── 0004_webhooks.sql
-│   └── 0005_rate_limits.sql
+│   ├── 0005_rate_limits.sql
+│   └── 0006_token_version.sql
 ├── pyproject.toml
 ├── scripts/
 │   └── seed_admin.py
@@ -177,6 +178,7 @@ values must be set as Worker secrets with `pywrangler secret put`.
 | `RATE_LIMIT_REGISTER_IP_MAX` / `RATE_LIMIT_REGISTER_EMAIL_MAX` | No | Registration attempts per window per IP / per email. Defaults `5` / `5`. |
 | `RATE_LIMIT_REFRESH_IP_MAX` | No | Refresh attempts per window per IP. Default `30`. |
 | `RATE_LIMIT_VERIFY_IP_MAX` | No | Email-verification attempts per window per IP. Default `10`. |
+| `RATE_LIMIT_INTROSPECT_IP_MAX` | No | Introspection calls per window per IP. Default `60`. |
 | `RATE_LIMIT_LOGIN_LOCKOUT_THRESHOLD` / `RATE_LIMIT_LOGIN_LOCKOUT_WINDOW_SECONDS` | No | Consecutive login failures triggering lockout / lockout window. Defaults `10` / `900`. |
 
 In development, `EMAIL_VERIFICATION_URL` is logged with the verification token
@@ -235,7 +237,8 @@ Do not apply remote migrations until the target database is confirmed.
 - `users`: UUID primary key, names, unique optional username (generated at
   registration, backfilled by `0003_username.sql`), unique email, phone,
   Argon2id password hash, optional date of birth, active flag, admin flag,
-  verification/login timestamps.
+  access-token version, verification/login timestamps. A trigger bumps
+  the token version when an account is deactivated.
 - `sessions`: refresh-token session family, SHA-256 token hash, expiry,
   revocation, replacement session, user foreign key.
 - `email_verification_tokens`: single-use SHA-256 token hash, expiry, used
@@ -277,7 +280,8 @@ Validation errors may include a `fields` object.
 | `POST` | `/v1/login` | None | Authenticate and issue tokens. |
 | `POST` | `/v1/refresh` | Refresh token | Rotate a refresh token and issue tokens. |
 | `POST` | `/v1/logout` | Refresh token | Revoke one session. |
-| `POST` | `/v1/logout-all` | Bearer access token | Revoke all sessions for the user. |
+| `POST` | `/v1/logout-all` | Bearer access token | Revoke all sessions and access tokens for the user. |
+| `POST` | `/v1/introspect` | None | Definitive access-token validity/revocation check. |
 | `GET` | `/v1/me` | Bearer access token | Return the current user profile. |
 | `PATCH` | `/v1/me` | Bearer access token | Update the current user profile. |
 | `DELETE` | `/v1/me` | Bearer access token | Permanently delete the current user account. |
@@ -392,12 +396,17 @@ curl -X POST http://127.0.0.1:8787/v1/logout-all \
 - Refresh token: opaque `secrets.token_urlsafe(48)`, 30 days, stored as SHA-256.
 - Email verification token: opaque `secrets.token_urlsafe(32)`, 24 hours,
   stored as SHA-256.
-- JWT claims: `sub`, `iss`, `aud`, `iat`, `exp`, `jti`.
+- JWT claims: `sub`, `iss`, `aud`, `iat`, `exp`, `jti`, `ver` (token
+  version).
 - JWT header includes `kid`.
 - JWKS is public and cached for 5 minutes.
 - Access tokens contain no email, phone, name, username, or date of birth.
-- Access tokens cannot be revoked before expiry; logout revokes refresh
-  sessions. Keep the 15-minute access-token lifetime short.
+- Logout-all and deactivation bump the user's token version, revoking
+  all outstanding access tokens at their next check (this service
+  re-reads the user per request). Consumers that only verify
+  signatures locally keep working, but should call
+  `POST /v1/introspect` for a definitive revocation answer. Single
+  logout revokes only that refresh session.
 
 ## Observability
 
@@ -502,8 +511,8 @@ uv run pytest
 
 Current local results:
 
-- `193 passed`
-- Coverage `96.08%` with a required minimum of `90%`
+- `203 passed`
+- Coverage `95.46%` with a required minimum of `90%`
 - Ruff checks pass
 - Ruff format check passes
 - Pyright reports `0 errors`

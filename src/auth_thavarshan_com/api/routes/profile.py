@@ -6,7 +6,9 @@ account state and admin protections before mutations are persisted.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Response
+from typing import Any, cast
+
+from fastapi import APIRouter, Request, Response
 
 from auth_thavarshan_com.api.dependencies import CurrentUser, ProfileServiceDep
 from auth_thavarshan_com.contracts.errors import (
@@ -26,9 +28,14 @@ router = APIRouter()
 
 @router.get("/v1/me", response_model=UserResponse)
 async def me(
-    user_id: CurrentUser, profile_service: ProfileServiceDep
+    user_id: CurrentUser,
+    request: Request,
+    profile_service: ProfileServiceDep,
 ) -> UserResponse:
     """Return the authenticated user's public, non-secret profile fields."""
+    cached = getattr(request.state, "current_user", None)
+    if isinstance(cached, dict):
+        return UserResponse(**cast("dict[str, Any]", cached))
     try:
         user = await profile_service.get_current_user(user_id)
     except UserNotFoundError as exc:

@@ -43,7 +43,7 @@ async def test_login_issues_tokens(
     claims = jwt.decode(
         body["access_token"], options={"verify_signature": False}
     )
-    assert set(claims) == {"sub", "iss", "aud", "iat", "exp", "jti"}
+    assert set(claims) == {"sub", "iss", "aud", "iat", "exp", "jti", "ver"}
 
 
 async def test_login_rejects_wrong_password(

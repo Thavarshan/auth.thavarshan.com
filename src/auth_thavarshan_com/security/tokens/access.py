@@ -21,8 +21,14 @@ from auth_thavarshan_com.security.tokens.constants import (
 from auth_thavarshan_com.security.tokens.keys import audience, issuer, key_set
 
 
-def sign_access_token(env: Any, user_id: str) -> tuple[str, int]:
-    """Sign a token for ``user_id`` and return its lifetime in seconds."""
+def sign_access_token(
+    env: Any, user_id: str, token_version: int = 0
+) -> tuple[str, int]:
+    """Sign a token for ``user_id`` and return its lifetime in seconds.
+
+    The ``ver`` claim carries the user's token version at issuance;
+    tokens without it (issued before versioning) read as version 0.
+    """
     keys = key_set(env)
     now = datetime.now(UTC)
     expires = now + ACCESS_TOKEN_TTL
@@ -33,6 +39,7 @@ def sign_access_token(env: Any, user_id: str) -> tuple[str, int]:
         "iat": int(now.timestamp()),
         "exp": int(expires.timestamp()),
         "jti": str(uuid.uuid4()),
+        "ver": token_version,
     }
     token = jwt.encode(
         payload,

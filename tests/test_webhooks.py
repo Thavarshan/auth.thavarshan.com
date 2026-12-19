@@ -379,6 +379,7 @@ async def test_logout_all_emits_session_revoked_all(
     [row] = _deliveries(env)
     data = json.loads(row["payload"])["data"]
     assert data["scope"] == "all"
+    assert data["token_version"] == 1
     assert "family_id" not in data
 
 

@@ -124,6 +124,7 @@ def register_services(container: ServiceContainer) -> None:
         return SessionService(
             container.resolve(SessionRepository, request),
             container.resolve(WebhookService, request),
+            container.resolve(UserRepository, request),
         )
 
     def authentication_service(request: Request) -> AuthenticationService:

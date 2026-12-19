@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from .health_response import HealthResponse
+from .introspect_request import IntrospectRequest
+from .introspect_response import IntrospectResponse
 from .login_request import LoginRequest
 from .logout_request import LogoutRequest
 from .message_response import MessageResponse
@@ -17,6 +19,8 @@ from .verify_email_request import VerifyEmailRequest
 
 __all__ = [
     "HealthResponse",
+    "IntrospectRequest",
+    "IntrospectResponse",
     "LoginRequest",
     "LogoutRequest",
     "MessageResponse",

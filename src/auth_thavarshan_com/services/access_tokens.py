@@ -25,9 +25,9 @@ class AccessTokenService:
     def __init__(self, env: Any) -> None:
         self._env = env
 
-    def sign(self, user_id: str) -> tuple[str, int]:
+    def sign(self, user_id: str, token_version: int = 0) -> tuple[str, int]:
         """Return a signed access token and its lifetime in seconds."""
-        return sign_access_token(self._env, user_id)
+        return sign_access_token(self._env, user_id, token_version)
 
     def verify(self, token: str) -> dict[str, Any]:
         """Verify a token and return its validated claims."""

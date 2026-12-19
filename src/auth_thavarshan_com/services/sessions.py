@@ -33,6 +33,9 @@ if TYPE_CHECKING:
     from auth_thavarshan_com.contracts.protocols.session_repository import (
         SessionRepository,
     )
+    from auth_thavarshan_com.contracts.protocols.user_repository import (
+        UserRepository,
+    )
     from auth_thavarshan_com.services.webhooks import WebhookService
 
 
@@ -47,9 +50,11 @@ class SessionService:
         self,
         sessions: SessionRepository,
         webhooks: WebhookService | None = None,
+        users: UserRepository | None = None,
     ) -> None:
         self._sessions = sessions
         self._webhooks = webhooks
+        self._users = users
 
     async def start_session(
         self,
@@ -160,10 +165,19 @@ class SessionService:
             )
 
     async def revoke_all_sessions(self, user_id: str) -> None:
-        """Revoke all active refresh sessions belonging to ``user_id``."""
-        await self._sessions.revoke_all(user_id, to_iso(utc_now()))
+        """Revoke all refresh sessions and outstanding access tokens.
+
+        Bumping the token version makes every previously issued
+        access token fail its next check immediately, instead of
+        surviving until expiry.
+        """
+        now = to_iso(utc_now())
+        await self._sessions.revoke_all(user_id, now)
+        new_version: int | None = None
+        if self._users is not None:
+            new_version = await self._users.bump_token_version(user_id, now)
         if self._webhooks is not None:
-            await self._webhooks.emit(
-                "session.revoked",
-                {"user_id": user_id, "scope": "all"},
-            )
+            payload: dict[str, Any] = {"user_id": user_id, "scope": "all"}
+            if new_version is not None:
+                payload["token_version"] = new_version
+            await self._webhooks.emit("session.revoked", payload)

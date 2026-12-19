@@ -14,6 +14,9 @@ from fastapi import Depends, Request
 from auth_thavarshan_com.api.container import ServiceContainer
 from auth_thavarshan_com.contracts.errors.api_error import ApiError
 from auth_thavarshan_com.contracts.errors.token_error import TokenError
+from auth_thavarshan_com.contracts.protocols.user_repository import (
+    UserRepository,
+)
 from auth_thavarshan_com.services.access_tokens import AccessTokenService
 from auth_thavarshan_com.services.authentication import AuthenticationService
 from auth_thavarshan_com.services.profile import ProfileService
@@ -99,11 +102,23 @@ def get_profile_service(request: Request) -> ProfileService:
     )
 
 
-async def current_user_id(request: Request) -> str:
-    """Validate the bearer token locally and return its subject claim.
+def get_user_repository(request: Request) -> UserRepository:
+    """Resolve the user repository for this request."""
+    return cast(
+        "UserRepository",
+        get_container(request).resolve(UserRepository, request),
+    )
 
-    Missing credentials and invalid tokens are converted to public API errors;
-    access-token verification does not require a database lookup.
+
+async def current_user_id(request: Request) -> str:
+    """Validate the bearer token and return its subject claim.
+
+    After the local signature check, the user's current state is read
+    from D1: a missing account is an invalid token, a deactivated
+    account is forbidden (matching profile-route semantics), and a
+    token-version mismatch (logout-all, deactivation) is an invalid
+    token. Revocation therefore takes effect on the next request
+    instead of at token expiry.
     """
     header = request.headers.get("authorization", "")
     scheme, _, token = header.partition(" ")
@@ -116,7 +131,16 @@ async def current_user_id(request: Request) -> str:
         raise ApiError(
             401, "invalid_token", "Invalid or expired access token"
         ) from exc
-    return str(payload["sub"])
+    user_id = str(payload["sub"])
+    user = await get_user_repository(request).get_public(user_id)
+    if user is None:
+        raise ApiError(401, "invalid_token", "Invalid or expired access token")
+    if not int(user["is_active"]):
+        raise ApiError(403, "account_inactive", "Account is inactive")
+    if int(payload.get("ver", 0)) != int(user["token_version"]):
+        raise ApiError(401, "invalid_token", "Invalid or expired access token")
+    request.state.current_user = dict(user)
+    return user_id
 
 
 def get_rate_limit_service(request: Request) -> RateLimitService:
@@ -145,3 +169,4 @@ ProfileServiceDep = Annotated[ProfileService, Depends(get_profile_service)]
 RateLimitServiceDep = Annotated[
     RateLimitService, Depends(get_rate_limit_service)
 ]
+UserRepositoryDep = Annotated[UserRepository, Depends(get_user_repository)]

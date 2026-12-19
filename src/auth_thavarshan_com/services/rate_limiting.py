@@ -75,6 +75,9 @@ class RateLimitService:
         )
         self._refresh_ip_max = _config_int(env, "RATE_LIMIT_REFRESH_IP_MAX", 30)
         self._verify_ip_max = _config_int(env, "RATE_LIMIT_VERIFY_IP_MAX", 10)
+        self._introspect_ip_max = _config_int(
+            env, "RATE_LIMIT_INTROSPECT_IP_MAX", 60
+        )
         self._lockout_threshold = _config_int(
             env, "RATE_LIMIT_LOGIN_LOCKOUT_THRESHOLD", 10
         )
@@ -151,6 +154,18 @@ class RateLimitService:
             f"refresh:ip:{_dimension_hash(ip)}",
             self._refresh_ip_max,
             route="refresh",
+            dimension="ip",
+            now_dt=now_dt or utc_now(),
+        )
+
+    async def check_introspect(
+        self, ip: str, *, now_dt: datetime | None = None
+    ) -> int | None:
+        """Count an introspection attempt; return Retry-After if limited."""
+        return await self._hit(
+            f"introspect:ip:{_dimension_hash(ip)}",
+            self._introspect_ip_max,
+            route="introspect",
             dimension="ip",
             now_dt=now_dt or utc_now(),
         )

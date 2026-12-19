@@ -763,7 +763,6 @@ The following are intentionally out of scope for v1:
 - Email address changes.
 - Password changes.
 - Admin/user-management API.
-- Access-token revocation before expiry.
 - Pagination or bulk user listing.
 - Idempotency keys.
 - OpenAPI/Swagger UI. API documentation is this document and the

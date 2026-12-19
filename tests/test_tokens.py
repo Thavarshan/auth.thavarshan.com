@@ -54,7 +54,7 @@ async def test_access_token_round_trip(env: Any) -> None:
     assert payload["sub"] == "user-123"
     assert payload["iss"] == env.AUTH_ISSUER
     assert payload["aud"] == env.AUTH_AUDIENCE
-    assert set(payload) == {"sub", "iss", "aud", "iat", "exp", "jti"}
+    assert set(payload) == {"sub", "iss", "aud", "iat", "exp", "jti", "ver"}
 
 
 async def test_verification_does_not_require_database(env: Any) -> None:

@@ -25,6 +25,8 @@ the [Usage Guide](usage.md) are the API contract.
 - [Refresh](#refresh)
 - [Logout](#logout)
 - [Logout all sessions](#logout-all-sessions)
+- [Introspect token](#introspect-token)
+- [Token revocation](#token-revocation)
 - [Current user](#current-user)
 - [Update current user](#update-current-user)
 - [Delete current user](#delete-current-user)
@@ -165,6 +167,7 @@ Validation errors include a `fields` array:
 | `POST`   | `/v1/refresh`       | Refresh token in body | `200` |
 | `POST`   | `/v1/logout`        | Refresh token in body | `204` |
 | `POST`   | `/v1/logout-all`    | Bearer access token   | `204` |
+| `POST`   | `/v1/introspect`    | None                  | `200` |
 | `GET`    | `/v1/me`            | Bearer access token   | `200` |
 | `PATCH`  | `/v1/me`            | Bearer access token   | `200` |
 | `DELETE` | `/v1/me`            | Bearer access token   | `204` |
@@ -517,7 +520,10 @@ curl -X POST https://auth.thavarshan.com/v1/logout \
 - Logout is idempotent.
 - Well-formed unknown, expired, or already revoked tokens still return `204`.
 - Only the session family identified by the token is affected.
-- Existing access tokens remain valid until expiry.
+- The access token issued alongside this session is not individually
+  revoked; it remains usable until expiry or a version bump (see
+  [Token revocation](#token-revocation)). Use logout-all to sign out
+  everywhere.
 
 ## Logout all sessions
 
@@ -548,9 +554,83 @@ curl -X POST https://auth.thavarshan.com/v1/logout-all \
 
 **Notes:**
 
-- Revokes refresh sessions only.
-- Existing access tokens remain valid until expiry.
+- Revokes every refresh session and bumps the user's token version,
+  invalidating all outstanding access tokens immediately (see
+  [Token revocation](#token-revocation)).
 - This endpoint does not require a refresh token.
+
+## Introspect token
+
+### `POST /v1/introspect`
+
+Report whether an access token is currently usable. This is the
+definitive check for consumers that verify signatures locally but
+need revocation state for high-risk actions.
+
+**Authentication:** none (the token being checked is the credential);
+rate limited per client IP (60/min by default).
+
+**Request body:**
+
+| Field   | Type   | Required | Rules              |
+| ------- | ------ | -------- | ------------------ |
+| `token` | string | Yes      | 16–2048 characters. |
+
+**Example request:**
+
+```bash
+curl -X POST https://auth.thavarshan.com/v1/introspect \
+  -H 'Content-Type: application/json' \
+  -d '{"token":"eyJhbGciOiJFZERTQSIs..."}'
+```
+
+**Success:** `200 OK` — always, including for invalid tokens.
+
+```json
+{
+  "active": true,
+  "sub": "2e4902a9-e68e-4035-ab6f-6de966a6d7b1",
+  "username": "ada-lovelace",
+  "ver": 1,
+  "exp": 1796500000
+}
+```
+
+`active` is `false` (identity fields `null`) for expired, badly
+signed, revoked, or malformed tokens, and for tokens whose account no
+longer exists or is deactivated. Signature and expiry are checked
+statelessly first, so malformed tokens cost no database read.
+
+**Errors:**
+
+| Status  | Code                  | Cause                             |
+| ------- | --------------------- | --------------------------------- |
+| `413` | `payload_too_large` | Body exceeds 16 KiB.              |
+| `422` | `validation_error`  | Missing or malformed token field. |
+| `429` | `rate_limited`        | Introspection limit exceeded.     |
+
+## Token revocation
+
+Every access token carries a `ver` claim with the user's token
+version at issuance. The version is bumped — invalidating all
+outstanding access tokens at once — by:
+
+- `POST /v1/logout-all`
+- account deactivation (`is_active` set to `0`)
+- (future) password change
+
+Account deletion removes the user, which is equivalent. Tokens
+issued before versioning existed have no `ver` claim and read as
+version 0.
+
+Bound: this service checks the version against D1 on every
+authenticated request, so revocation takes effect on the next
+request. Consumers that only verify signatures locally keep working
+unchanged, but their tokens stay usable until expiry unless they
+also check revocation — call `POST /v1/introspect` for a definitive
+answer, or track the `session.revoked` webhook (`scope: "all"`)
+against the token's `ver` claim. Single-session logout does not bump
+the version; use logout-all for global sign-out.
 
 ## Current user
 
@@ -692,8 +772,8 @@ curl -X DELETE https://auth.thavarshan.com/v1/me \
 **Notes:**
 
 - Deletion is permanent and cascades to sessions and email verification tokens.
-- Access tokens remain cryptographically valid until expiry, but requests that
-  load the user fail because the account no longer exists.
+- Outstanding access tokens fail their next check immediately because
+  the account no longer exists (see [Token revocation](#token-revocation)).
 - Admin accounts are protected by both the API and database triggers.
 - Clients should clear local tokens after a successful deletion.
 
@@ -790,6 +870,16 @@ At least one field must be present.
 | `token_type`    | string  | Always `Bearer`.                                |
 | `expires_in`    | integer | Access-token lifetime in seconds. Always `900`. |
 
+### `IntrospectResponse`
+
+| Field      | Type           | Description                                      |
+| ---------- | -------------- | ------------------------------------------------ |
+| `active`   | boolean        | Whether the token is currently usable.           |
+| `sub`      | string or null | User UUID when active.                           |
+| `username` | string or null | Public username when active.                     |
+| `ver`      | integer or null | Token version when active.                      |
+| `exp`      | integer or null | Expiry Unix timestamp when active.              |
+
 ### `MessageResponse`
 
 | Field       | Type   | Description                     |
@@ -885,6 +975,7 @@ At least one field must be present.
 | `iat` | Issued-at Unix timestamp. |
 | `exp` | Expiry Unix timestamp.    |
 | `jti` | Random UUID.              |
+| `ver` | User token version at issuance (revocation; see [Token revocation](#token-revocation)). |
 
 Access tokens contain no personally identifiable information beyond the user
 ID.
@@ -958,7 +1049,7 @@ appears in one delivery per endpoint.
 | `user.verified`       | Email verification succeeds.                                | Public user profile.                             |
 | `user.updated`        | `PATCH /v1/me` succeeds.                                    | Public user profile plus `changed_fields`.       |
 | `user.deleted`        | Account deletion succeeds.                                  | Final public user profile snapshot.              |
-| `session.revoked`     | Logout (`scope: "session"`), logout-all (`scope: "all"`), or refresh-token reuse (`scope: "family"`). | `user_id`, `scope`, `family_id` (for session/family), and optional `reason`. |
+| `session.revoked`     | Logout (`scope: "session"`), logout-all (`scope: "all"`), or refresh-token reuse (`scope: "family"`). | `user_id`, `scope`, `family_id` (for session/family), `token_version` (for logout-all), and optional `reason`. |
 
 `user.deactivated` is reserved for a future admin deactivation action;
 no endpoint currently deactivates accounts, so nothing emits it yet.
@@ -1065,6 +1156,7 @@ returns `429` with code `rate_limited` and a `Retry-After` header
 | `POST /v1/register` | 5/min | 5/min              |
 | `POST /v1/refresh`  | 30/min | —                  |
 | `POST /v1/verify-email` | 10/min | —              |
+| `POST /v1/introspect` | 60/min | —                |
 
 Additionally, repeated login failures lock the account temporarily:
 after 10 credential failures within 15 minutes, further login
@@ -1104,5 +1196,4 @@ The following are not part of the v1 API:
 - Admin or user-management endpoints.
 - Pagination or bulk listing.
 - Idempotency keys.
-- Access-token revocation before expiry.
 - OpenAPI/Swagger UI.

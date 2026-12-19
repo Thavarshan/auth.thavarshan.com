@@ -19,8 +19,8 @@ if TYPE_CHECKING:
 
 PUBLIC_USER_COLUMNS = (
     "id, first_name, last_name, username, email, phone, date_of_birth, "
-    "is_active, is_admin, email_verified_at, phone_verified_at, "
-    "last_login_at, created_at, updated_at"
+    "is_active, is_admin, token_version, email_verified_at, "
+    "phone_verified_at, last_login_at, created_at, updated_at"
 )
 
 UPDATEABLE_PROFILE_FIELDS = frozenset(
@@ -40,6 +40,7 @@ class D1UserRepository:
             self._db,
             "SELECT id, first_name, last_name, username, email, phone, "
             "password_hash, date_of_birth, is_active, is_admin, "
+            "token_version, "
             "email_verified_at, "
             "phone_verified_at, last_login_at, created_at, updated_at "
             "FROM users WHERE email = ?",
@@ -124,6 +125,16 @@ class D1UserRepository:
             params,
         )
         return await self.get_public(user_id)
+
+    async def bump_token_version(self, user_id: str, now: str) -> int:
+        """Increment token_version, invalidating outstanding access tokens."""
+        row = await fetch_one(
+            self._db,
+            "UPDATE users SET token_version = token_version + 1,"
+            " updated_at = ? WHERE id = ? RETURNING token_version",
+            (now, user_id),
+        )
+        return int(row["token_version"]) if row is not None else 0
 
     async def record_login(self, user_id: str, now: str) -> None:
         """Set the last-login and updated timestamps after authentication."""

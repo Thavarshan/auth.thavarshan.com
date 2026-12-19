@@ -15,6 +15,7 @@ from auth_thavarshan_com.api.dependencies import (
     RateLimitServiceDep,
     RegistrationServiceDep,
     SessionServiceDep,
+    UserRepositoryDep,
     VerificationServiceDep,
 )
 from auth_thavarshan_com.contracts.errors import (
@@ -29,7 +30,10 @@ from auth_thavarshan_com.contracts.errors import (
     RefreshTokenReuseError,
 )
 from auth_thavarshan_com.contracts.errors.api_error import ApiError
+from auth_thavarshan_com.contracts.errors.token_error import TokenError
 from auth_thavarshan_com.contracts.models import (
+    IntrospectRequest,
+    IntrospectResponse,
     LoginRequest,
     LogoutRequest,
     MessageResponse,
@@ -176,7 +180,9 @@ async def login(
             403, "email_not_verified", "Email address is not verified"
         ) from exc
     await rate_limiter.record_login_success(email)
-    access_token, expires_in = token_service.sign(str(user["id"]))
+    access_token, expires_in = token_service.sign(
+        str(user["id"]), int(user.get("token_version", 0))
+    )
     return TokenResponse(
         access_token=access_token,
         refresh_token=refresh_token,
@@ -191,6 +197,7 @@ async def refresh(
     session_service: SessionServiceDep,
     token_service: AccessTokenServiceDep,
     rate_limiter: RateLimitServiceDep,
+    users: UserRepositoryDep,
 ) -> TokenResponse:
     """Rotate the supplied refresh token and return a new token pair."""
     retry_after = await rate_limiter.check_refresh(_client_ip(request))
@@ -204,11 +211,52 @@ async def refresh(
         raise ApiError(
             401, "invalid_refresh_token", "Invalid refresh token"
         ) from exc
-    access_token, expires_in = token_service.sign(user_id)
+    current = await users.get_public(user_id)
+    version = int(current["token_version"]) if current is not None else 0
+    access_token, expires_in = token_service.sign(user_id, version)
     return TokenResponse(
         access_token=access_token,
         refresh_token=refresh_token,
         expires_in=expires_in,
+    )
+
+
+@router.post("/v1/introspect", response_model=IntrospectResponse)
+async def introspect(
+    body: IntrospectRequest,
+    request: Request,
+    token_service: AccessTokenServiceDep,
+    rate_limiter: RateLimitServiceDep,
+    users: UserRepositoryDep,
+) -> IntrospectResponse:
+    """Report definitively whether an access token is currently usable.
+
+    Signature and expiry are verified locally first, so garbage
+    tokens cost no database read. A token is active only when its
+    version still matches the user's current token version and the
+    account exists and is active.
+    """
+    retry_after = await rate_limiter.check_introspect(_client_ip(request))
+    if retry_after is not None:
+        raise _rate_limited(retry_after)
+    try:
+        payload = token_service.verify(body.token)
+    except TokenError:
+        return IntrospectResponse(active=False)
+    user_id = str(payload["sub"])
+    user = await users.get_public(user_id)
+    if (
+        user is None
+        or not int(user["is_active"])
+        or int(payload.get("ver", 0)) != int(user["token_version"])
+    ):
+        return IntrospectResponse(active=False)
+    return IntrospectResponse(
+        active=True,
+        sub=user_id,
+        username=user.get("username"),
+        ver=int(user["token_version"]),
+        exp=int(payload["exp"]),
     )
 
 
