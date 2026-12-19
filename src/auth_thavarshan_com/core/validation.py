@@ -22,6 +22,7 @@ USERNAME_MAX_LENGTH = 30
 # Lowercase alphanumeric segments joined by single hyphens. This rejects
 # leading, trailing, and consecutive hyphens as well as every other character.
 _USERNAME_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_ROLE_PATTERN = re.compile(r"^[a-z][a-z0-9:_-]{0,63}$")
 
 _NON_ALPHANUMERIC = re.compile(r"[^a-z0-9]+")
 
@@ -190,6 +191,17 @@ def normalize_username(value: str) -> str:
     if cleaned in RESERVED_USERNAMES:
         raise ValueError("This username is reserved")
 
+    return cleaned
+
+
+def normalize_role(value: str) -> str:
+    """Normalize and validate a consumer-defined role identifier."""
+    cleaned = value.strip().lower()
+    if not _ROLE_PATTERN.fullmatch(cleaned):
+        raise ValueError(
+            "Role names must start with a letter and contain only "
+            "lowercase letters, numbers, colons, underscores, or hyphens"
+        )
     return cleaned
 
 

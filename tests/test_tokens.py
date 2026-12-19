@@ -54,7 +54,26 @@ async def test_access_token_round_trip(env: Any) -> None:
     assert payload["sub"] == "user-123"
     assert payload["iss"] == env.AUTH_ISSUER
     assert payload["aud"] == env.AUTH_AUDIENCE
-    assert set(payload) == {"sub", "iss", "aud", "iat", "exp", "jti", "ver"}
+    assert set(payload) == {
+        "sub",
+        "iss",
+        "aud",
+        "iat",
+        "exp",
+        "jti",
+        "ver",
+        "roles",
+    }
+    assert payload["roles"] == []
+
+
+async def test_legacy_access_token_without_roles_claim_is_accepted(
+    env: Any,
+) -> None:
+    """Tokens issued before roles existed remain verifiable."""
+    payload = tokens.verify_access_token(env, _sign(env, _payload(env)))
+    assert payload["sub"] == "user-123"
+    assert "roles" not in payload
 
 
 async def test_verification_does_not_require_database(env: Any) -> None:

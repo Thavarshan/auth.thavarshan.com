@@ -28,6 +28,7 @@ class UserResponse(BaseModel):
     # Account state
     is_active: bool
     is_admin: bool
+    roles: list[str]
     email_verified_at: str | None
     phone_verified_at: str | None
     last_login_at: str | None

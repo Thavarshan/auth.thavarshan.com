@@ -6,8 +6,9 @@ fixed public projection that excludes password hashes.
 
 from __future__ import annotations
 
+import json
 import uuid
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from auth_thavarshan_com.core.validation import normalize_email
 from auth_thavarshan_com.db.d1 import execute, fetch_one
@@ -19,7 +20,7 @@ if TYPE_CHECKING:
 
 PUBLIC_USER_COLUMNS = (
     "id, first_name, last_name, username, email, phone, date_of_birth, "
-    "is_active, is_admin, token_version, email_verified_at, "
+    "is_active, is_admin, roles, token_version, email_verified_at, "
     "phone_verified_at, last_login_at, created_at, updated_at"
 )
 
@@ -36,16 +37,17 @@ class D1UserRepository:
 
     async def find_by_email(self, email: str) -> Mapping[str, Any] | None:
         """Fetch a normalized-email match, including its password hash."""
-        return await fetch_one(
+        user = await fetch_one(
             self._db,
             "SELECT id, first_name, last_name, username, email, phone, "
-            "password_hash, date_of_birth, is_active, is_admin, "
+            "password_hash, date_of_birth, is_active, is_admin, roles, "
             "token_version, "
             "email_verified_at, "
             "phone_verified_at, last_login_at, created_at, updated_at "
             "FROM users WHERE email = ?",
             (normalize_email(email),),
         )
+        return self._decode_roles(user)
 
     async def get_auth_by_id(self, user_id: str) -> Mapping[str, Any] | None:
         """Fetch only credential and account-state fields for a user ID."""
@@ -66,11 +68,31 @@ class D1UserRepository:
 
     async def get_public(self, user_id: str) -> Mapping[str, Any] | None:
         """Fetch only the fields safe for public profile responses."""
-        return await fetch_one(
+        user = await fetch_one(
             self._db,
             f"SELECT {PUBLIC_USER_COLUMNS} FROM users WHERE id = ?",  # noqa: S608
             (user_id,),
         )
+        return self._decode_roles(user)
+
+    @staticmethod
+    def _decode_roles(
+        user: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        """Convert the persisted JSON array into the public roles list."""
+        if user is None:
+            return None
+        decoded = dict(user)
+        roles = json.loads(str(decoded.get("roles", "[]")))
+        role_values = (
+            cast("list[Any]", roles) if isinstance(roles, list) else []
+        )
+        if not isinstance(roles, list) or not all(
+            isinstance(role, str) for role in role_values
+        ):
+            raise ValueError("Stored user roles are malformed")
+        decoded["roles"] = cast("list[str]", roles)
+        return decoded
 
     async def create(
         self,
@@ -132,6 +154,18 @@ class D1UserRepository:
             self._db,
             f"UPDATE users SET {assignments}, updated_at = ? WHERE id = ?",  # noqa: S608
             params,
+        )
+        return await self.get_public(user_id)
+
+    async def update_roles(
+        self, user_id: str, roles: list[str], *, now: str
+    ) -> Mapping[str, Any] | None:
+        """Replace roles and bump the token version to invalidate old JWTs."""
+        await execute(
+            self._db,
+            "UPDATE users SET roles = ?, token_version = token_version + 1, "
+            "updated_at = ? WHERE id = ?",
+            (json.dumps(roles, separators=(",", ":")), now, user_id),
         )
         return await self.get_public(user_id)
 

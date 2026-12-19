@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import jwt
 
@@ -20,13 +20,20 @@ from auth_thavarshan_com.security.tokens.constants import (
 )
 from auth_thavarshan_com.security.tokens.keys import audience, issuer, key_set
 
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
 
 def sign_access_token(
-    env: Any, user_id: str, token_version: int = 0
+    env: Any,
+    user_id: str,
+    token_version: int = 0,
+    roles: Sequence[str] = (),
 ) -> tuple[str, int]:
     """Sign a token for ``user_id`` and return its lifetime in seconds.
 
-    The ``ver`` claim carries the user's token version at issuance;
+    The ``roles`` claim is a snapshot of the user's assigned roles, and the
+    ``ver`` claim carries the user's token version at issuance;
     tokens without it (issued before versioning) read as version 0.
     """
     keys = key_set(env)
@@ -40,6 +47,7 @@ def sign_access_token(
         "exp": int(expires.timestamp()),
         "jti": str(uuid.uuid4()),
         "ver": token_version,
+        "roles": list(roles),
     }
     token = jwt.encode(
         payload,
@@ -83,4 +91,10 @@ def verify_access_token(env: Any, token: str) -> dict[str, Any]:
     subject = payload.get("sub")
     if not isinstance(subject, str) or not subject:
         raise TokenError("Access token subject is invalid")
+    roles = payload.get("roles", [])
+    role_values = cast("list[Any]", roles) if isinstance(roles, list) else []
+    if not isinstance(roles, list) or not all(
+        isinstance(role, str) for role in role_values
+    ):
+        raise TokenError("Access token roles are invalid")
     return payload

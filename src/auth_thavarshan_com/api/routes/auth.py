@@ -6,6 +6,8 @@ translate domain exceptions into the stable public API error contract.
 
 from __future__ import annotations
 
+from typing import cast
+
 from fastapi import APIRouter, Request, Response
 
 from auth_thavarshan_com.api.dependencies import (
@@ -297,7 +299,9 @@ async def login(
         ) from exc
     await rate_limiter.record_login_success(email)
     access_token, expires_in = token_service.sign(
-        str(user["id"]), int(user.get("token_version", 0))
+        str(user["id"]),
+        int(user.get("token_version", 0)),
+        user.get("roles", []),
     )
     return TokenResponse(
         access_token=access_token,
@@ -329,7 +333,12 @@ async def refresh(
         ) from exc
     current = await users.get_public(user_id)
     version = int(current["token_version"]) if current is not None else 0
-    access_token, expires_in = token_service.sign(user_id, version)
+    roles = (
+        cast("list[str]", current.get("roles", []))
+        if current is not None
+        else []
+    )
+    access_token, expires_in = token_service.sign(user_id, version, roles)
     return TokenResponse(
         access_token=access_token,
         refresh_token=refresh_token,

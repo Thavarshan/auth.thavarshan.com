@@ -21,6 +21,7 @@ from .register_request import RegisterRequest
 from .register_response import RegisterResponse
 from .token_response import TokenResponse
 from .update_profile_request import UpdateProfileRequest
+from .update_roles_request import UpdateRolesRequest
 from .user_response import UserResponse
 from .verify_email_request import VerifyEmailRequest
 
@@ -44,6 +45,7 @@ __all__ = [
     "RegisterResponse",
     "TokenResponse",
     "UpdateProfileRequest",
+    "UpdateRolesRequest",
     "UserResponse",
     "VerifyEmailRequest",
 ]

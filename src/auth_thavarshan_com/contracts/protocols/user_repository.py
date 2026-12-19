@@ -61,6 +61,12 @@ class UserRepository(Protocol):
         """
         ...
 
+    async def update_roles(
+        self, user_id: str, roles: list[str], *, now: str
+    ) -> Mapping[str, Any] | None:
+        """Replace roles and invalidate the user's existing access tokens."""
+        ...
+
     async def bump_token_version(self, user_id: str, now: str) -> int:
         """Increment user access-token version; return the new version."""
         ...

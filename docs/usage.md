@@ -17,6 +17,7 @@ For the endpoint-by-endpoint contract, see the [API Reference](api.md).
 - [Client integration](#client-integration)
 - [Email verification](#email-verification)
 - [Inviting users](#inviting-users)
+- [Role assignment](#role-assignment)
 - [Email address changes](#email-address-changes)
 - [Password changes](#password-changes)
 - [Token lifecycle](#token-lifecycle)
@@ -469,6 +470,22 @@ replaces the previous token, and resending is refused after setup. Only SHA-256
 token hashes are stored. All invitation creation, resend, and setup attempts
 share the per-IP invitation rate limit.
 
+## Role assignment
+
+Roles are consumer-defined labels, not a built-in permission catalog. An
+administrator can replace a user's complete role list with
+`PUT /v1/users/{user_id}/roles`. The list is available in `/v1/me` and the
+`roles` access-token claim. New tokens (including refreshed tokens) contain
+the role list as it existed when they were issued; tokens issued before the
+claim existed can be treated as having no roles.
+
+Changing roles increments the user's token version and makes previously issued
+access tokens invalid on their next check by this service. Consumers that
+verify JWT signatures offline should use `/v1/introspect` when immediate
+revocation matters; otherwise the old role snapshot remains usable until the
+15-minute access token expires. Role changes do not revoke refresh sessions:
+refreshing issues a token with the current roles.
+
 ## Email address changes
 
 1. The authenticated client calls `POST /v1/me/email` with `new_email` and the
@@ -524,16 +541,18 @@ Access token claims:
 - `iat`: issued-at Unix timestamp.
 - `exp`: expiry Unix timestamp.
 - `jti`: random UUID.
+- `ver`: token version used for revocation checks.
+- `roles`: role names assigned at issuance (empty when no roles are assigned).
 
 The JWT header includes `kid`. Access tokens contain no name, email, phone, or
 date of birth.
 
 This service checks the token version against D1 for authenticated requests.
 Logout-all, password changes, and deactivation bump that version and invalidate
-outstanding access tokens on their next check. Single-session logout only
-revokes the corresponding refresh session. Consumers that verify JWT
-signatures without checking revocation state should use `/v1/introspect` for a
-definitive answer.
+outstanding access tokens on their next check. Role changes also bump the
+version. Single-session logout only revokes the corresponding refresh session.
+Consumers that verify JWT signatures without checking revocation state should
+use `/v1/introspect` for a definitive answer.
 
 ## CORS
 
@@ -626,8 +645,8 @@ paths.
 
 Current local results:
 
-- `220 passed`
-- Coverage `92.57%` against a required minimum of `90%`
+- `227 passed`
+- Coverage `92.26%` against a required minimum of `90%`
 - Ruff lint and format checks pass
 - Pyright reports `0 errors`
 

@@ -11,6 +11,7 @@ from typing import Any, cast
 from fastapi import APIRouter, Request, Response
 
 from auth_thavarshan_com.api.dependencies import (
+    CurrentAdmin,
     CurrentUser,
     EmailChangeServiceDep,
     PasswordChangeServiceDep,
@@ -36,6 +37,7 @@ from auth_thavarshan_com.contracts.models import (
     EmailChangeResponse,
     MessageResponse,
     UpdateProfileRequest,
+    UpdateRolesRequest,
     UserResponse,
 )
 
@@ -107,6 +109,23 @@ async def update_me(
         raise ApiError(
             409, "username_in_use", "This username is already taken"
         ) from exc
+    return UserResponse(**user)
+
+
+@router.put("/v1/users/{user_id}/roles", response_model=UserResponse)
+async def update_user_roles(
+    body: UpdateRolesRequest,
+    user_id: str,
+    _admin_id: CurrentAdmin,
+    profile_service: ProfileServiceDep,
+) -> UserResponse:
+    """Replace a user's role list; administrators only."""
+    try:
+        user = await profile_service.assign_roles(user_id, body.roles)
+    except UserNotFoundError as exc:
+        raise ApiError(404, "user_not_found", "User was not found") from exc
+    except InactiveAccountError as exc:
+        raise ApiError(403, "account_inactive", "Account is inactive") from exc
     return UserResponse(**user)
 
 

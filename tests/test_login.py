@@ -17,6 +17,7 @@ USER_FIELDS = {
     "date_of_birth",
     "is_active",
     "is_admin",
+    "roles",
     "email_verified_at",
     "phone_verified_at",
     "last_login_at",
@@ -43,7 +44,17 @@ async def test_login_issues_tokens(
     claims = jwt.decode(
         body["access_token"], options={"verify_signature": False}
     )
-    assert set(claims) == {"sub", "iss", "aud", "iat", "exp", "jti", "ver"}
+    assert set(claims) == {
+        "sub",
+        "iss",
+        "aud",
+        "iat",
+        "exp",
+        "jti",
+        "ver",
+        "roles",
+    }
+    assert claims["roles"] == []
 
 
 async def test_login_rejects_wrong_password(

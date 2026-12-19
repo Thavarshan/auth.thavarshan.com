@@ -31,6 +31,7 @@ the [Usage Guide](usage.md) are the API contract.
 - [Token revocation](#token-revocation)
 - [Current user](#current-user)
 - [Update current user](#update-current-user)
+- [Assign user roles](#assign-user-roles)
 - [Change email address](#change-email-address)
 - [Change password](#change-password)
 - [Delete current user](#delete-current-user)
@@ -137,6 +138,7 @@ Validation errors include a `fields` array:
 | `invitation_already_accepted`  | `409`       | An accepted invitation cannot be resent.                                            |
 | `invalid_password_setup_token` | `400`       | Setup token is invalid, expired, or already used.                                   |
 | `admin_required`               | `403`       | The authenticated account is not an administrator.                                  |
+| `user_not_found`               | `404`       | The requested user does not exist.                                                  |
 | `invalid_verification_token`   | `400`       | Verification token is invalid, expired, or already used.                            |
 | `invalid_email_change_token`   | `400`       | Email-change token is invalid, expired, or already used.                            |
 | `invalid_credentials`          | `401`       | Email or password is incorrect.                                                     |
@@ -159,7 +161,7 @@ Validation errors include a `fields` array:
 | `400 Bad Request`           | Invalid verification token.                               |
 | `401 Unauthorized`          | Authentication or refresh failure.                        |
 | `403 Forbidden`             | Email not verified, account inactive, or admin protected. |
-| `404 Not Found`             | An invitation ID does not exist.                           |
+| `404 Not Found`             | A requested user or invitation does not exist.             |
 | `409 Conflict`              | Duplicate email or username.                              |
 | `413 Payload Too Large`     | Body exceeds the limit.                                   |
 | `422 Unprocessable Entity`  | Validation failure.                                       |
@@ -188,6 +190,7 @@ Validation errors include a `fields` array:
 | `POST`   | `/v1/me/email`      | Bearer access token   | `202` |
 | `POST`   | `/v1/me/email/confirm` | Email token in body | `200` |
 | `POST`   | `/v1/me/password`   | Bearer access token   | `204` |
+| `PUT`    | `/v1/users/{user_id}/roles` | Admin bearer token | `200` |
 | `DELETE` | `/v1/me`            | Bearer access token   | `204` |
 | `GET`    | `/.well-known/jwks.json` | None                  | `200` |
 
@@ -318,6 +321,7 @@ curl -X POST https://auth.thavarshan.com/v1/register \
     "date_of_birth": "1990-01-02",
     "is_active": true,
     "is_admin": false,
+    "roles": [],
     "email_verified_at": null,
     "phone_verified_at": null,
     "last_login_at": null,
@@ -755,6 +759,7 @@ outstanding access tokens at once — by:
 - `POST /v1/logout-all`
 - account deactivation (`is_active` set to `0`)
 - password change (`POST /v1/me/password`)
+- role assignment (`PUT /v1/users/{user_id}/roles`)
 
 Account deletion removes the user, which is equivalent. Tokens
 issued before versioning existed have no `ver` claim and read as
@@ -799,6 +804,7 @@ curl https://auth.thavarshan.com/v1/me \
   "date_of_birth": "1990-01-02",
   "is_active": true,
   "is_admin": false,
+  "roles": [],
   "email_verified_at": "2026-12-06T01:37:04Z",
   "phone_verified_at": null,
   "last_login_at": "2026-12-06T01:37:04Z",
@@ -874,9 +880,46 @@ Returns the updated `UserResponse`.
 - Only `first_name`, `last_name`, `username`, `phone`, and `date_of_birth`
   are mutable. `username` is unique across accounts; re-submitting the
   current username is allowed.
-- Email, password, `is_active`, and `is_admin` cannot be changed here.
+- Email, password, roles, `is_active`, and `is_admin` cannot be changed here.
 - An empty JSON object is rejected.
 - Existing access and refresh tokens remain valid after a profile update.
+
+## Assign user roles
+
+### `PUT /v1/users/{user_id}/roles`
+
+Replace the complete consumer-defined role list for a user. This endpoint does
+not create a permission catalog or resolve permissions; consuming applications
+define the meaning of each role. Assignment is restricted to administrators.
+
+**Authentication:** Bearer access token for an account with `is_admin: true`.
+
+**Request body:**
+
+| Field   | Type            | Required | Rules |
+| ------- | --------------- | -------- | ----- |
+| `roles` | array of string | Yes      | Up to 50 unique role names. Each is 1–64 characters, starts with a letter, and contains lowercase letters, digits, `:`, `_`, or `-`. Input is trimmed and lowercased. An empty list clears all roles. |
+
+```json
+{"roles":["agent","channels:editor"]}
+```
+
+**Success:** `200 OK`, with the updated `UserResponse`.
+
+When the role list changes, the service increments `token_version`, invalidating
+the user's existing access tokens on their next check. A no-op assignment does
+not revoke tokens.
+
+**Errors:**
+
+| Status | Code              | Cause |
+| ------ | ----------------- | ----- |
+| `401`  | `missing_token`   | Missing bearer access token. |
+| `401`  | `invalid_token`   | Access token is invalid or expired. |
+| `403`  | `admin_required`  | Caller is not an administrator. |
+| `403`  | `account_inactive`| Target account is inactive. |
+| `404`  | `user_not_found`  | Target user does not exist. |
+| `422`  | `validation_error`| Invalid role list or unknown request fields. |
 
 ## Change email address
 
@@ -1105,6 +1148,7 @@ Cache-Control: public, max-age=300
 | `date_of_birth`     | string or null | `YYYY-MM-DD`.                                 |
 | `is_active`         | boolean        | Whether the account is active.                  |
 | `is_admin`          | boolean        | Whether the account has permanent admin status. |
+| `roles`             | array of string| Consumer-defined role names; empty by default.  |
 | `email_verified_at` | string or null | UTC ISO 8601 timestamp.                         |
 | `phone_verified_at` | string or null | Always `null` in v1.                          |
 | `last_login_at`     | string or null | UTC ISO 8601 timestamp.                         |
@@ -1113,7 +1157,8 @@ Cache-Control: public, max-age=300
 
 Admin accounts are protected by database triggers from deletion, deactivation,
 and demotion. The admin flag is exposed in profile responses but is not included
-in JWT claims.
+in JWT claims. The separate `roles` list is consumer-defined and is included in
+new access tokens.
 
 ### `UpdateProfileRequest`
 
@@ -1126,6 +1171,12 @@ in JWT claims.
 | `date_of_birth` | string, null, or absent | New `YYYY-MM-DD` value, or `null` to clear. |
 
 At least one field must be present.
+
+### `UpdateRolesRequest`
+
+| Field   | Type            | Description |
+| ------- | --------------- | ----------- |
+| `roles` | array of string | Complete replacement role list; up to 50 unique normalized names. Empty clears all roles. |
 
 ### `RegisterResponse`
 
@@ -1249,9 +1300,14 @@ At least one field must be present.
 | `exp` | Expiry Unix timestamp.    |
 | `jti` | Random UUID.              |
 | `ver` | User token version at issuance (revocation; see [Token revocation](#token-revocation)). |
+| `roles` | Snapshot of the user's assigned roles at issuance; `[]` when none are assigned. |
 
 Access tokens contain no personally identifiable information beyond the user
-ID.
+ID. Tokens issued before the roles claim was introduced may omit it; consumers
+should treat a missing claim as an empty role list. Role assignment increments
+`ver`: this service and `/v1/introspect` reject the old token, while consumers
+that verify signatures offline can continue seeing the old role snapshot until
+the token expires.
 
 ### Refresh token
 
@@ -1320,7 +1376,7 @@ appears in one delivery per endpoint.
 | --------------------- | ----------------------------------------------------------- | ------------------------------------------------ |
 | `user.created`        | Registration completes (verification email sent).           | Public user profile (as in `UserResponse`).      |
 | `user.verified`       | Email verification succeeds.                                | Public user profile.                             |
-| `user.updated`        | `PATCH /v1/me` succeeds.                                    | Public user profile plus `changed_fields`.       |
+| `user.updated`        | Profile update or administrator role assignment succeeds.   | Public user profile plus `changed_fields`.       |
 | `user.deleted`        | Account deletion succeeds.                                  | Final public user profile snapshot.              |
 | `session.revoked`     | Logout (`scope: "session"`), logout-all (`scope: "all"`), or refresh-token reuse (`scope: "family"`). | `user_id`, `scope`, `family_id` (for session/family), `token_version` (for logout-all), and optional `reason`. |
 
@@ -1375,12 +1431,12 @@ Resend:
 | welcome           | Email address verification succeeds.  |
 | profile updated   | `PATCH /v1/me` succeeds.              |
 | account deleted   | Account deletion succeeds.            |
+| password changed | Password change succeeds.              |
 
 Account notices are best-effort: if sending fails (for example email
 is not configured in production), the operation still succeeds and the
-failure is logged as `email.delivery_failed`. The verification email
-at registration remains fail-and-rollback. A password-changed notice
-will be added if a password-change endpoint is introduced.
+failure is logged as `email.delivery_failed`. Verification and invitation
+emails at account creation remain fail-and-rollback.
 
 ## Security headers
 
@@ -1465,7 +1521,7 @@ The following are not part of the v1 API:
 - SMS or phone verification.
 - MFA/TOTP.
 - OAuth or social login.
-- General admin or user-management endpoints beyond invitations.
+- General admin or user-management endpoints beyond invitations and role assignment.
 - Pagination or bulk listing.
 - Idempotency keys.
 - OpenAPI/Swagger UI.

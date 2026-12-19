@@ -296,6 +296,7 @@ Validation errors may include a `fields` object.
 | `POST` | `/v1/me/email` | Bearer access token | Request a password-confirmed email change. |
 | `POST` | `/v1/me/email/confirm` | Email token in body | Confirm the new email address. |
 | `POST` | `/v1/me/password` | Bearer access token | Change password and revoke all tokens. |
+| `PUT` | `/v1/users/{user_id}/roles` | Admin bearer token | Replace a user's assigned roles. |
 | `DELETE` | `/v1/me` | Bearer access token | Permanently delete the current user account. |
 | `GET` | `/.well-known/jwks.json` | None | Public JWKS for token verification. |
 
@@ -411,7 +412,7 @@ curl -X POST http://127.0.0.1:8787/v1/logout-all \
 - Email-change token: opaque `secrets.token_urlsafe(32)`, 24 hours,
   stored as SHA-256.
 - JWT claims: `sub`, `iss`, `aud`, `iat`, `exp`, `jti`, `ver` (token
-  version).
+  version), and `roles` (the role snapshot at issuance).
 - JWT header includes `kid`.
 - JWKS is public and cached for 5 minutes.
 - Access tokens contain no email, phone, name, username, or date of birth.
@@ -421,6 +422,8 @@ curl -X POST http://127.0.0.1:8787/v1/logout-all \
   signatures locally keep working, but should call
   `POST /v1/introspect` for a definitive revocation answer. Single
   logout revokes only that refresh session.
+- Admin role changes also bump `token_version`; consumers verifying JWTs
+  offline should introspect tokens when they need immediate role revocation.
 
 ## Observability
 
@@ -525,8 +528,8 @@ uv run pytest
 
 Current local results:
 
-- `220 passed`
-- Coverage `92.57%` with a required minimum of `90%`
+- `227 passed`
+- Coverage `92.26%` with a required minimum of `90%`
 - Ruff checks pass
 - Ruff format check passes
 - Pyright reports `0 errors`
