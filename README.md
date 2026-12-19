@@ -5,7 +5,8 @@ Private authentication and identity service for `auth.thavarshan.com`.
 The service is a Python 3.13 FastAPI application deployed as a Cloudflare
 Python Worker. It uses Cloudflare D1 for persistence, Ed25519-signed JWTs,
 Argon2id password hashing, rotating refresh tokens, email verification through
-Resend, and self-service profile management.
+Resend, invitation-based onboarding, self-service profiles, and administrator
+user management with consumer-defined roles.
 
 ## Documentation
 
@@ -54,7 +55,9 @@ email protocols, and D1 access uses parameterized prepared statements.
 │   ├── 0004_webhooks.sql
 │   ├── 0005_rate_limits.sql
 │   ├── 0006_token_version.sql
-│   └── 0007_email_changes.sql
+│   ├── 0007_email_changes.sql
+│   ├── 0008_invitations.sql
+│   └── 0009_roles.sql
 ├── pyproject.toml
 ├── scripts/
 │   └── seed_admin.py
@@ -62,13 +65,12 @@ email protocols, and D1 access uses parameterized prepared statements.
 │   └── auth_thavarshan_com/
 │       ├── api/
 │       │   ├── app.py
-│       │   ├── container.py
 │       │   ├── dependencies.py
-│       │   ├── dispatcher.py
 │       │   ├── errors.py
 │       │   ├── kernel.py
 │       │   ├── middleware.py
 │       │   ├── providers.py
+│       │   ├── resources.py
 │       │   └── routes/
 │       ├── contracts/
 │       │   ├── errors/
@@ -93,12 +95,11 @@ bundles sibling Python files as flat top-level modules, so the entrypoint
 registers a package alias before importing the application. This keeps package
 imports working in both the Worker and CPython.
 
-`api/kernel.py` bootstraps the application, wraps each request with request-id
-logging, resolves request-scoped services from `api/container.py`, and delegates
-routing to `api/dispatcher.py`. Application services, repositories, and email
-delivery are registered in `api/providers.py`; routes receive resolved services
-through FastAPI dependencies. All exceptions are rendered by the centralized
-`ErrorHandler` in `api/errors.py`.
+`api/kernel.py` bootstraps the application and adds request IDs and structured
+access logging. `api/providers.py` composes repositories and services through
+FastAPI dependencies, while `api/resources.py` reads the request's Worker
+bindings. Routes are grouped by feature, and `api/errors.py` centralizes the
+public error responses.
 
 ## Local setup
 
@@ -254,6 +255,8 @@ Do not apply remote migrations until the target database is confirmed.
   attempts, next-attempt time, and last error.
 - `rate_limit_counters`: fixed-window counters keyed by route, dimension,
   and hashed IP/email (one row per key).
+- `users.roles`: JSON array of consumer-defined role names, included as a
+  snapshot in newly issued access tokens.
 
 Foreign keys are enabled and cascading deletes are used for user-owned rows.
 Admin accounts are protected by triggers from deletion, deactivation, and
@@ -263,6 +266,13 @@ demotion.
 
 See the [API Reference](docs/api.md) for full request/response schemas, error
 codes, and validation rules.
+
+Administrator endpoints require a bearer token belonging to a user with
+`is_admin` enabled. Use `scripts/seed_admin.py` to bootstrap the first
+administrator. Admins can promote users and assign consumer-defined roles, but
+permanent administrator accounts cannot be demoted, deactivated, or deleted.
+The user list uses ascending-ID cursor pagination and supports exact-email
+filtering.
 
 All responses use JSON. Errors use:
 
@@ -299,7 +309,7 @@ Validation errors may include a `fields` object.
 | `PUT` | `/v1/users/{user_id}/roles` | Admin bearer token | Replace a user's assigned roles. |
 | `GET` | `/v1/users` | Admin bearer token | List users with cursor pagination; optionally filter by exact email. |
 | `GET` | `/v1/users/{user_id}` | Admin bearer token | Read any user's public profile, including inactive users. |
-| `PATCH` | `/v1/users/{user_id}` | Admin bearer token | Update a user's profile or activation state. |
+| `PATCH` | `/v1/users/{user_id}` | Admin bearer token | Update profile or activation state, or promote a user to admin. |
 | `DELETE` | `/v1/users/{user_id}` | Admin bearer token | Permanently delete a user; permanent admins are protected. |
 | `DELETE` | `/v1/me` | Bearer access token | Permanently delete the current user account. |
 | `GET` | `/.well-known/jwks.json` | None | Public JWKS for token verification. |
