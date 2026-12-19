@@ -550,8 +550,8 @@ uv run pytest
 
 Current local results:
 
-- `236 passed`
-- Coverage `91.49%` with a required minimum of `90%`
+- `239 passed`
+- Coverage `91.83%` with a required minimum of `90%`
 - Ruff checks pass
 - Ruff format check passes
 - Pyright reports `0 errors`
