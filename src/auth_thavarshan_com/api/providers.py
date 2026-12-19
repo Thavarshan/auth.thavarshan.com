@@ -14,6 +14,9 @@ from auth_thavarshan_com.contracts.protocols.email_change_repository import (
     EmailChangeRepository,
 )
 from auth_thavarshan_com.contracts.protocols.email_sender import EmailSender
+from auth_thavarshan_com.contracts.protocols.invitation_repository import (
+    InvitationRepository,
+)
 from auth_thavarshan_com.contracts.protocols.rate_limit_repository import (
     RateLimitRepository,
 )
@@ -32,6 +35,9 @@ from auth_thavarshan_com.contracts.protocols.webhook_repository import (
 from auth_thavarshan_com.repositories.d1_email_change_repository import (
     D1EmailChangeRepository,
 )
+from auth_thavarshan_com.repositories.d1_invitation_repository import (
+    D1InvitationRepository,
+)
 from auth_thavarshan_com.repositories.d1_rate_limit_repository import (
     D1RateLimitRepository,
 )
@@ -48,6 +54,7 @@ from auth_thavarshan_com.repositories.d1_webhook_repository import (
 from auth_thavarshan_com.services.access_tokens import AccessTokenService
 from auth_thavarshan_com.services.authentication import AuthenticationService
 from auth_thavarshan_com.services.email_changes import EmailChangeService
+from auth_thavarshan_com.services.invitations import InvitationService
 from auth_thavarshan_com.services.password_changes import PasswordChangeService
 from auth_thavarshan_com.services.profile import ProfileService
 from auth_thavarshan_com.services.rate_limiting import RateLimitService
@@ -84,6 +91,11 @@ def _verification_repository(request: Request) -> VerificationRepository:
 def _email_change_repository(request: Request) -> EmailChangeRepository:
     """Build the email-change repository for the request's D1 database."""
     return D1EmailChangeRepository(dependencies.get_db(request))
+
+
+def _invitation_repository(request: Request) -> InvitationRepository:
+    """Build the invitation repository for the request's D1 database."""
+    return D1InvitationRepository(dependencies.get_db(request))
 
 
 def _email_sender(request: Request) -> EmailSender:
@@ -177,6 +189,14 @@ def register_services(container: ServiceContainer) -> None:
             container.resolve(WebhookService, request),
         )
 
+    def invitation_service(request: Request) -> InvitationService:
+        return InvitationService(
+            container.resolve(UserRepository, request),
+            container.resolve(InvitationRepository, request),
+            container.resolve(EmailSender, request),
+            container.resolve(WebhookService, request),
+        )
+
     def password_change_service(request: Request) -> PasswordChangeService:
         return PasswordChangeService(
             container.resolve(UserRepository, request),
@@ -198,6 +218,7 @@ def register_services(container: ServiceContainer) -> None:
     container.bind(SessionRepository, _session_repository)
     container.bind(VerificationRepository, _verification_repository)
     container.bind(EmailChangeRepository, _email_change_repository)
+    container.bind(InvitationRepository, _invitation_repository)
     container.bind(EmailSender, _email_sender)
     container.bind(AccessTokenService, _access_token_service)
     container.bind(SessionService, session_service)
@@ -206,4 +227,5 @@ def register_services(container: ServiceContainer) -> None:
     container.bind(VerificationService, verification_service)
     container.bind(ProfileService, profile_service)
     container.bind(EmailChangeService, email_change_service)
+    container.bind(InvitationService, invitation_service)
     container.bind(PasswordChangeService, password_change_service)

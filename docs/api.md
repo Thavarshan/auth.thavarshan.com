@@ -20,6 +20,8 @@ the [Usage Guide](usage.md) are the API contract.
 - [Health](#health)
 - [Readiness](#readiness)
 - [Register](#register)
+- [Invitations](#invitations)
+- [Set up invited password](#set-up-invited-password)
 - [Verify email](#verify-email)
 - [Login](#login)
 - [Refresh](#refresh)
@@ -130,7 +132,11 @@ Validation errors include a `fields` array:
 | `email_unchanged`              | `409`       | The requested email is already the account's current email.                         |
 | `username_in_use`              | `409`       | The requested username is already taken by another account.                         |
 | `rate_limited`                 | `429`       | Too many attempts for this IP/email; see `Retry-After`.                             |
-| `email_delivery_failed`        | `503`       | Verification email could not be sent.                                               |
+| `email_delivery_failed`        | `503`       | Verification or invitation email could not be sent.                                 |
+| `invitation_not_found`         | `404`       | The invitation does not exist.                                                      |
+| `invitation_already_accepted`  | `409`       | An accepted invitation cannot be resent.                                            |
+| `invalid_password_setup_token` | `400`       | Setup token is invalid, expired, or already used.                                   |
+| `admin_required`               | `403`       | The authenticated account is not an administrator.                                  |
 | `invalid_verification_token`   | `400`       | Verification token is invalid, expired, or already used.                            |
 | `invalid_email_change_token`   | `400`       | Email-change token is invalid, expired, or already used.                            |
 | `invalid_credentials`          | `401`       | Email or password is incorrect.                                                     |
@@ -148,11 +154,12 @@ Validation errors include a `fields` array:
 | --------------------------- | --------------------------------------------------------- |
 | `200 OK`                    | Successful read or token operation.                       |
 | `201 Created`               | Registration succeeded.                                   |
-| `202 Accepted`              | Email-change request accepted; confirmation link sent.    |
+| `202 Accepted`              | An invitation or email-change request was accepted.       |
 | `204 No Content`            | Logout, password change, or account deletion succeeded.    |
 | `400 Bad Request`           | Invalid verification token.                               |
 | `401 Unauthorized`          | Authentication or refresh failure.                        |
 | `403 Forbidden`             | Email not verified, account inactive, or admin protected. |
+| `404 Not Found`             | An invitation ID does not exist.                           |
 | `409 Conflict`              | Duplicate email or username.                              |
 | `413 Payload Too Large`     | Body exceeds the limit.                                   |
 | `422 Unprocessable Entity`  | Validation failure.                                       |
@@ -167,6 +174,9 @@ Validation errors include a `fields` array:
 | `GET`    | `/health`                | None                  | `200` |
 | `GET`    | `/ready`                 | None                  | `200` or `503` |
 | `POST`   | `/v1/register`      | None                  | `201` |
+| `POST`   | `/v1/invitations`   | Admin bearer token    | `202` |
+| `POST`   | `/v1/invitations/{id}/resend` | Admin bearer token | `202` |
+| `POST`   | `/v1/password/setup` | None                 | `200` |
 | `POST`   | `/v1/verify-email`  | None                  | `200` |
 | `POST`   | `/v1/login`         | None                  | `200` |
 | `POST`   | `/v1/refresh`       | Refresh token in body | `200` |
@@ -341,6 +351,125 @@ curl -X POST https://auth.thavarshan.com/v1/register \
   user profile. It is not accepted at registration; change it with
   `PATCH /v1/me`.
 - There is no resend-verification endpoint in v1.
+
+## Invitations
+
+### `POST /v1/invitations`
+
+Create an account on behalf of a user and email a one-time password setup link.
+Only an authenticated administrator can issue an invitation. The invited user
+starts with an unverified email and a random, unusable password.
+
+**Authentication:** Bearer access token for an account with `is_admin: true`.
+
+**Request body:**
+
+| Field           | Type           | Required | Rules |
+| --------------- | -------------- | -------- | ----- |
+| `first_name`    | string         | Yes      | 1–100 characters after whitespace normalization. |
+| `last_name`     | string         | Yes      | 1–100 characters after whitespace normalization. |
+| `email`         | string         | Yes      | Valid, unique email; stored lowercase. |
+| `phone`         | string         | Yes      | International number normalized to `+digits`; 8–15 digits. |
+| `date_of_birth` | string or null | No       | `YYYY-MM-DD`; not in the future; year 1900 or later. |
+
+**Example request:**
+
+```bash
+curl -X POST https://auth.thavarshan.com/v1/invitations \
+  -H "Authorization: Bearer $ADMIN_ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "first_name": "Grace",
+    "last_name": "Hopper",
+    "email": "grace@example.com",
+    "phone": "+14155552672"
+  }'
+```
+
+**Success:** `202 Accepted`
+
+```json
+{
+  "id": "2e4902a9-e68e-4035-ab6f-6de966a6d7b1",
+  "email": "grace@example.com",
+  "email_sent": true
+}
+```
+
+The invitation ID is used to resend the link. In development, email delivery is
+skipped, `email_sent` is `false`, and the setup URL is logged.
+
+**Errors:**
+
+| Status | Code                   | Cause |
+| ------ | ---------------------- | ----- |
+| `401`  | `missing_token`        | Missing bearer access token. |
+| `401`  | `invalid_token`        | Access token is invalid or expired. |
+| `403`  | `admin_required`       | Caller is not an administrator. |
+| `409`  | `email_in_use`         | An account already uses this email. |
+| `409`  | `username_in_use`      | No generated username is available. |
+| `422`  | `validation_error`     | Invalid invitation details. |
+| `429`  | `rate_limited`         | Invitation rate limit exceeded. |
+| `503`  | `email_delivery_failed`| Invitation email could not be sent; the account is rolled back. |
+
+### `POST /v1/invitations/{id}/resend`
+
+Send a fresh setup link for a pending invitation. Resending replaces the stored
+token hash, so any earlier link immediately stops working. Resending is refused
+after password setup has completed.
+
+**Authentication:** Bearer access token for an account with `is_admin: true`.
+
+**Success:** `202 Accepted`, with the same response shape as invitation
+creation. In development the email is skipped, `email_sent` is `false`, and the
+new setup URL is logged.
+
+**Errors:**
+
+| Status | Code                          | Cause |
+| ------ | ----------------------------- | ----- |
+| `403`  | `admin_required`              | Caller is not an administrator. |
+| `404`  | `invitation_not_found`        | Invitation does not exist. |
+| `409`  | `invitation_already_accepted` | Password setup has already completed. |
+| `429`  | `rate_limited`                | Invitation rate limit exceeded. |
+| `503`  | `email_delivery_failed`       | Invitation email could not be sent. |
+
+Invitations expire after 72 hours. Only a SHA-256 hash of the opaque setup
+token is stored.
+
+## Set up invited password
+
+### `POST /v1/password/setup`
+
+Choose a password using a valid invitation link. Completing setup also verifies
+the invited email address.
+
+**Authentication:** none.
+
+**Request body:**
+
+| Field      | Type   | Required | Rules |
+| ---------- | ------ | -------- | ----- |
+| `token`    | string | Yes      | Opaque token from the invitation email. |
+| `password` | string | Yes      | Same strength policy as registration. |
+
+**Example request:**
+
+```bash
+curl -X POST https://auth.thavarshan.com/v1/password/setup \
+  -H 'Content-Type: application/json' \
+  -d '{"token":"invitation-token-from-email","password":"Str0ng-Passw0rd!2026"}'
+```
+
+**Success:** `200 OK`
+
+```json
+{"message":"Password set and email verified"}
+```
+
+The link is single-use; expired, used, unknown, or replaced links return
+`400 invalid_password_setup_token`. All setup attempts are rate limited.
+After setup, the user can log in with the chosen password.
 
 ## Verify email
 
@@ -1301,6 +1430,7 @@ returns `429` with code `rate_limited` and a `Retry-After` header
 | `POST /v1/refresh`  | 30/min | —                  |
 | `POST /v1/verify-email` | 10/min | —              |
 | `POST /v1/introspect` | 60/min | —                |
+| Invitation create/resend and `POST /v1/password/setup` | 10/min | — |
 
 Additionally, repeated login failures lock the account temporarily:
 after 10 credential failures within 15 minutes, further login
@@ -1335,7 +1465,7 @@ The following are not part of the v1 API:
 - SMS or phone verification.
 - MFA/TOTP.
 - OAuth or social login.
-- Admin or user-management endpoints.
+- General admin or user-management endpoints beyond invitations.
 - Pagination or bulk listing.
 - Idempotency keys.
 - OpenAPI/Swagger UI.

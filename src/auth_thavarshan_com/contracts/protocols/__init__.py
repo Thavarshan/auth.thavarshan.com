@@ -8,6 +8,9 @@ from auth_thavarshan_com.contracts.protocols.email_change_repository import (
     EmailChangeRepository,
 )
 from auth_thavarshan_com.contracts.protocols.email_sender import EmailSender
+from auth_thavarshan_com.contracts.protocols.invitation_repository import (
+    InvitationRepository,
+)
 from auth_thavarshan_com.contracts.protocols.rate_limit_repository import (
     RateLimitRepository,
 )
@@ -29,6 +32,7 @@ __all__ = [
     "Database",
     "EmailChangeRepository",
     "EmailSender",
+    "InvitationRepository",
     "RateLimitRepository",
     "SessionRepository",
     "UserRepository",

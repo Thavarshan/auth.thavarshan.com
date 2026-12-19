@@ -33,6 +33,12 @@ class ResendEmailSender:
             self._env, to_email=to_email, token=token
         )
 
+    async def send_invitation_email(self, *, to_email: str, token: str) -> bool:
+        """Deliver an invitation password setup link."""
+        return await email_delivery.send_invitation_email(
+            self._env, to_email=to_email, token=token
+        )
+
     async def send_email_change_notice(
         self, *, to_email: str, new_email: str
     ) -> bool:

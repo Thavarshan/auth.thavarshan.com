@@ -75,6 +75,9 @@ class RateLimitService:
         )
         self._refresh_ip_max = _config_int(env, "RATE_LIMIT_REFRESH_IP_MAX", 30)
         self._verify_ip_max = _config_int(env, "RATE_LIMIT_VERIFY_IP_MAX", 10)
+        self._invitation_ip_max = _config_int(
+            env, "RATE_LIMIT_INVITATION_IP_MAX", 10
+        )
         self._introspect_ip_max = _config_int(
             env, "RATE_LIMIT_INTROSPECT_IP_MAX", 60
         )
@@ -178,6 +181,18 @@ class RateLimitService:
             f"verify:ip:{_dimension_hash(ip)}",
             self._verify_ip_max,
             route="verify-email",
+            dimension="ip",
+            now_dt=now_dt or utc_now(),
+        )
+
+    async def check_invitation(
+        self, ip: str, *, now_dt: datetime | None = None
+    ) -> int | None:
+        """Count invitation and password-setup attempts; return Retry-After."""
+        return await self._hit(
+            f"invitation:ip:{_dimension_hash(ip)}",
+            self._invitation_ip_max,
+            route="invitation",
             dimension="ip",
             now_dt=now_dt or utc_now(),
         )

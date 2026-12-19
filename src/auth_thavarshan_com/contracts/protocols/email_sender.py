@@ -33,6 +33,10 @@ class EmailSender(Protocol):
         """Send a link to verify a newly requested email address."""
         ...
 
+    async def send_invitation_email(self, *, to_email: str, token: str) -> bool:
+        """Send a one-time password setup link to an invited user."""
+        ...
+
     async def send_email_change_notice(
         self, *, to_email: str, new_email: str
     ) -> bool:

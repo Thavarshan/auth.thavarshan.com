@@ -11,7 +11,9 @@ from fastapi import APIRouter, Request, Response
 from auth_thavarshan_com.api.dependencies import (
     AccessTokenServiceDep,
     AuthenticationServiceDep,
+    CurrentAdmin,
     CurrentUser,
+    InvitationServiceDep,
     RateLimitServiceDep,
     RegistrationServiceDep,
     SessionServiceDep,
@@ -25,18 +27,24 @@ from auth_thavarshan_com.contracts.errors import (
     EmailNotVerifiedError,
     InactiveAccountError,
     InvalidCredentialsError,
+    InvalidPasswordSetupTokenError,
     InvalidRefreshTokenError,
     InvalidVerificationTokenError,
+    InvitationAlreadyAcceptedError,
+    InvitationNotFoundError,
     RefreshTokenReuseError,
 )
 from auth_thavarshan_com.contracts.errors.api_error import ApiError
 from auth_thavarshan_com.contracts.errors.token_error import TokenError
 from auth_thavarshan_com.contracts.models import (
+    CreateInvitationRequest,
     IntrospectRequest,
     IntrospectResponse,
+    InvitationResponse,
     LoginRequest,
     LogoutRequest,
     MessageResponse,
+    PasswordSetupRequest,
     RefreshRequest,
     RegisterRequest,
     RegisterResponse,
@@ -126,6 +134,114 @@ async def register(
     return RegisterResponse(
         user=UserResponse(**user), email_verification_sent=sent
     )
+
+
+@router.post(
+    "/v1/invitations",
+    response_model=InvitationResponse,
+    status_code=202,
+)
+async def create_invitation(
+    body: CreateInvitationRequest,
+    request: Request,
+    _admin_id: CurrentAdmin,
+    invitations: InvitationServiceDep,
+    rate_limiter: RateLimitServiceDep,
+) -> InvitationResponse:
+    """Create an account and send an administrator-issued setup link."""
+    retry_after = await rate_limiter.check_invitation(_client_ip(request))
+    if retry_after is not None:
+        raise _rate_limited(retry_after)
+    try:
+        invitation_id, user, sent = await invitations.invite(
+            first_name=body.first_name,
+            last_name=body.last_name,
+            email=normalize_email(str(body.email)),
+            phone=body.phone,
+            date_of_birth=(
+                body.date_of_birth.isoformat()
+                if body.date_of_birth is not None
+                else None
+            ),
+        )
+    except DuplicateEmailError as exc:
+        raise ApiError(
+            409,
+            "email_in_use",
+            "An account with this email already exists",
+        ) from exc
+    except DuplicateUsernameError as exc:
+        raise ApiError(
+            409, "username_in_use", "This username is already taken"
+        ) from exc
+    except EmailDeliveryError as exc:
+        raise ApiError(
+            503,
+            "email_delivery_failed",
+            "Invitation email could not be sent; please try again",
+        ) from exc
+    return InvitationResponse(
+        id=invitation_id, email=str(user["email"]), email_sent=sent
+    )
+
+
+@router.post(
+    "/v1/invitations/{invitation_id}/resend",
+    response_model=InvitationResponse,
+    status_code=202,
+)
+async def resend_invitation(
+    invitation_id: str,
+    request: Request,
+    _admin_id: CurrentAdmin,
+    invitations: InvitationServiceDep,
+    rate_limiter: RateLimitServiceDep,
+) -> InvitationResponse:
+    """Invalidate and replace a pending invitation's setup link."""
+    retry_after = await rate_limiter.check_invitation(_client_ip(request))
+    if retry_after is not None:
+        raise _rate_limited(retry_after)
+    try:
+        email, sent = await invitations.resend(invitation_id)
+    except InvitationNotFoundError as exc:
+        raise ApiError(
+            404, "invitation_not_found", "Invitation was not found"
+        ) from exc
+    except InvitationAlreadyAcceptedError as exc:
+        raise ApiError(
+            409,
+            "invitation_already_accepted",
+            "Invitation has already been accepted",
+        ) from exc
+    except EmailDeliveryError as exc:
+        raise ApiError(
+            503,
+            "email_delivery_failed",
+            "Invitation email could not be sent; please try again",
+        ) from exc
+    return InvitationResponse(id=invitation_id, email=email, email_sent=sent)
+
+
+@router.post("/v1/password/setup", response_model=MessageResponse)
+async def setup_password(
+    body: PasswordSetupRequest,
+    request: Request,
+    invitations: InvitationServiceDep,
+    rate_limiter: RateLimitServiceDep,
+) -> MessageResponse:
+    """Consume an invitation link, set the password, and verify the email."""
+    retry_after = await rate_limiter.check_invitation(_client_ip(request))
+    if retry_after is not None:
+        raise _rate_limited(retry_after)
+    try:
+        await invitations.setup_password(body.token, body.password)
+    except InvalidPasswordSetupTokenError as exc:
+        raise ApiError(
+            400,
+            "invalid_password_setup_token",
+            "Password setup link is invalid, expired, or already used",
+        ) from exc
+    return MessageResponse(message="Password set and email verified")
 
 
 @router.post("/v1/verify-email", response_model=MessageResponse)

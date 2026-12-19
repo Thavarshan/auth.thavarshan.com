@@ -213,11 +213,18 @@ def email_notices() -> list[tuple[str, str]]:
     return []
 
 
+@pytest.fixture
+def invitation_outbox() -> list[tuple[str, str]]:
+    """Collect invitation recipients and raw setup tokens."""
+    return []
+
+
 @pytest.fixture(autouse=True)
 def capture_email(
     monkeypatch: pytest.MonkeyPatch,
     outbox: list[tuple[str, str]],
     email_notices: list[tuple[str, str]],
+    invitation_outbox: list[tuple[str, str]],
 ) -> None:
     """Patch the email boundary so tests do not contact an external provider."""
 
@@ -231,6 +238,12 @@ def capture_email(
         outbox.append((to_email, token))
         return True
 
+    async def fake_send_invitation(
+        env: Any, *, to_email: str, token: str
+    ) -> bool:
+        invitation_outbox.append((to_email, token))
+        return True
+
     async def fake_email_change_notice(
         env: Any, *, to_email: str, new_email: str
     ) -> bool:
@@ -242,6 +255,9 @@ def capture_email(
         email_delivery,
         "send_email_change_verification_email",
         fake_send_email_change,
+    )
+    monkeypatch.setattr(
+        email_delivery, "send_invitation_email", fake_send_invitation
     )
     monkeypatch.setattr(
         email_delivery, "send_email_change_notice", fake_email_change_notice

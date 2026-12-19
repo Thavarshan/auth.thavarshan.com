@@ -163,7 +163,7 @@ values must be set as Worker secrets with `pywrangler secret put`.
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `ENVIRONMENT` | Yes | `development` or `production`. Development logs email verification URLs instead of sending email. |
+| `ENVIRONMENT` | Yes | `development` or `production`. Development logs verification and invitation URLs instead of sending email. |
 | `AUTH_ISSUER` | Yes | JWT issuer. Use `https://auth.thavarshan.com` in production. |
 | `AUTH_AUDIENCE` | Yes | JWT audience. Use `auth.thavarshan.com` in production. |
 | `CORS_ALLOW_ORIGINS` | No | Comma-separated allowed origins. Empty by default. |
@@ -174,18 +174,21 @@ values must be set as Worker secrets with `pywrangler secret put`.
 | `EMAIL_FROM` | Production | Verified sender address. |
 | `EMAIL_VERIFICATION_URL` | No | Frontend route that consumes the verification token. Set this explicitly; the API does not serve a verification page. Defaults to `https://auth.thavarshan.com/verify-email`. |
 | `EMAIL_CHANGE_VERIFICATION_URL` | No | Frontend route for confirming a requested email change. Defaults to `https://auth.thavarshan.com/change-email`. |
+| `INVITATION_SETUP_URL` | No | Frontend route for invitation password setup. Defaults to `https://auth.thavarshan.com/setup-password`. |
 | `WEBHOOK_URLS` | No | Comma-separated lifecycle webhook endpoint URLs. Empty disables webhook delivery. |
 | `RATE_LIMIT_WINDOW_SECONDS` | No | Fixed rate-limit window for all routes. Default `60`. |
 | `RATE_LIMIT_LOGIN_IP_MAX` / `RATE_LIMIT_LOGIN_EMAIL_MAX` | No | Login attempts per window per IP / per email. Defaults `10` / `5`. |
 | `RATE_LIMIT_REGISTER_IP_MAX` / `RATE_LIMIT_REGISTER_EMAIL_MAX` | No | Registration attempts per window per IP / per email. Defaults `5` / `5`. |
 | `RATE_LIMIT_REFRESH_IP_MAX` | No | Refresh attempts per window per IP. Default `30`. |
 | `RATE_LIMIT_VERIFY_IP_MAX` | No | Email-verification attempts per window per IP. Default `10`. |
+| `RATE_LIMIT_INVITATION_IP_MAX` | No | Invitation create, resend, and password setup attempts per window per IP. Default `10`. |
 | `RATE_LIMIT_INTROSPECT_IP_MAX` | No | Introspection calls per window per IP. Default `60`. |
 | `RATE_LIMIT_LOGIN_LOCKOUT_THRESHOLD` / `RATE_LIMIT_LOGIN_LOCKOUT_WINDOW_SECONDS` | No | Consecutive login failures triggering lockout / lockout window. Defaults `10` / `900`. |
 
-In development, verification URLs are logged and `email_verification_sent` is
-returned as `false`. Never use development mode in production. In production,
-missing Resend configuration fails closed with an email delivery error.
+In development, verification and invitation setup URLs are logged and the
+corresponding `email_*_sent` response fields are `false`. Never use development
+mode in production. In production, missing Resend configuration fails closed
+with an email delivery error.
 
 ### Key rotation
 
@@ -279,6 +282,9 @@ Validation errors may include a `fields` object.
 | `GET` | `/health` | None | Liveness check (no dependency queries). |
 | `GET` | `/ready` | None | Readiness check: D1 query plus production email configuration. |
 | `POST` | `/v1/register` | None | Create a user and send verification email. |
+| `POST` | `/v1/invitations` | Admin bearer token | Invite a user to set up a password. |
+| `POST` | `/v1/invitations/{id}/resend` | Admin bearer token | Replace and resend an invitation link. |
+| `POST` | `/v1/password/setup` | None | Set a password from an invitation link. |
 | `POST` | `/v1/verify-email` | None | Consume a verification token. |
 | `POST` | `/v1/login` | None | Authenticate and issue tokens. |
 | `POST` | `/v1/refresh` | Refresh token | Rotate a refresh token and issue tokens. |
@@ -519,8 +525,8 @@ uv run pytest
 
 Current local results:
 
-- `214 passed`
-- Coverage `93.64%` with a required minimum of `90%`
+- `220 passed`
+- Coverage `92.57%` with a required minimum of `90%`
 - Ruff checks pass
 - Ruff format check passes
 - Pyright reports `0 errors`

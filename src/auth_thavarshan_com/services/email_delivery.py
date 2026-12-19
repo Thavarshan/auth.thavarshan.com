@@ -61,6 +61,20 @@ def email_change_verification_url(env: Any, token: str) -> str:
     return f"{base}{separator}token={quote(token, safe='')}"
 
 
+def invitation_setup_url(env: Any, token: str) -> str:
+    """Build the configured frontend URL for choosing an invited password."""
+    base = (
+        env_value(
+            env,
+            "INVITATION_SETUP_URL",
+            "https://auth.thavarshan.com/setup-password",
+        )
+        or "https://auth.thavarshan.com/setup-password"
+    )
+    separator = "&" if "?" in base else "?"
+    return f"{base}{separator}token={quote(token, safe='')}"
+
+
 def _post_resend_stdlib(api_key: str, payload: dict[str, Any]) -> None:
     """Send a JSON email request through the standard-library HTTP client."""
     body = json.dumps(payload).encode("utf-8")
@@ -255,6 +269,56 @@ async def send_email_change_notice(
                 "reason": "transport_failed",
                 "kind": "email_change_notice",
             },
+        )
+        raise
+    return True
+
+
+async def send_invitation_email(env: Any, *, to_email: str, token: str) -> bool:
+    """Send a one-time invitation link for setting an account password."""
+    api_key = env_value(env, "RESEND_API_KEY")
+    sender = env_value(env, "EMAIL_FROM")
+    if not api_key or not sender:
+        if is_development(env):
+            logger.info(
+                "Development invitation setup URL: %s",
+                invitation_setup_url(env, token),
+            )
+            return False
+        log_event(
+            logger,
+            "email.delivery_failed",
+            level=logging.WARNING,
+            fields={"reason": "not_configured", "kind": "invitation"},
+        )
+        raise EmailDeliveryError("Email delivery is not configured")
+
+    url = invitation_setup_url(env, token)
+    payload: dict[str, Any] = {
+        "from": sender,
+        "to": [to_email],
+        "subject": "You have been invited",
+        "text": (
+            "You have been invited to create an account. Choose your password "
+            "using this one-time link within 72 hours:\n\n"
+            f"{url}\n\nIf you were not expecting this invitation, ignore it."
+        ),
+        "html": (
+            "<p>You have been invited to create an account. Choose your "
+            "password using this one-time link within 72 hours:</p>"
+            f'<p><a href="{html.escape(url, quote=True)}">'
+            f"{html.escape(url)}</a></p>"
+            "<p>If you were not expecting this invitation, ignore it.</p>"
+        ),
+    }
+    try:
+        await _post_resend(api_key, payload)
+    except EmailDeliveryError:
+        log_event(
+            logger,
+            "email.delivery_failed",
+            level=logging.WARNING,
+            fields={"reason": "transport_failed", "kind": "invitation"},
         )
         raise
     return True

@@ -16,6 +16,7 @@ For the endpoint-by-endpoint contract, see the [API Reference](api.md).
 - [Running the service locally](#running-the-service-locally)
 - [Client integration](#client-integration)
 - [Email verification](#email-verification)
+- [Inviting users](#inviting-users)
 - [Email address changes](#email-address-changes)
 - [Password changes](#password-changes)
 - [Token lifecycle](#token-lifecycle)
@@ -126,14 +127,16 @@ values must be set as Worker secrets with `pywrangler secret put`.
 | `EMAIL_FROM` | Production | none | Verified Resend sender address. |
 | `EMAIL_VERIFICATION_URL` | No | `https://auth.thavarshan.com/verify-email` | Frontend route that receives `?token=...`. The API does not serve this page. |
 | `EMAIL_CHANGE_VERIFICATION_URL` | No | `https://auth.thavarshan.com/change-email` | Frontend route that receives the email-change `?token=...`. |
+| `INVITATION_SETUP_URL` | No | `https://auth.thavarshan.com/setup-password` | Frontend route that receives the invitation setup `?token=...`. |
 
 Development mode is selected when `ENVIRONMENT` is `development`, `local`, or
-`test`. In development mode, the service logs verification URLs instead of
-sending email and returns `email_verification_sent: false`.
+`test`. In development mode, the service logs verification and invitation
+setup URLs instead of sending email. The related `email_*_sent` response
+fields are `false`.
 
 In production, missing `RESEND_API_KEY` or `EMAIL_FROM` fails closed. A
-registration attempt returns `503 email_delivery_failed` and the created user
-is rolled back.
+registration or invitation attempt returns `503 email_delivery_failed` and the
+created user is rolled back.
 
 ## Generating an Ed25519 key
 
@@ -453,6 +456,19 @@ use a different email address.
 Development mode logs the verification URL and does not send email. Never use
 development mode in production.
 
+## Inviting users
+
+An administrator can create an invited account with `POST /v1/invitations`,
+providing the user's name, email, and phone number. The API emails a one-time
+password setup link that expires after 72 hours. No usable password is assigned
+until the invitee follows the link and chooses one at `POST /v1/password/setup`;
+that also verifies the email address.
+
+Administrators can resend with `POST /v1/invitations/{id}/resend`. Each resend
+replaces the previous token, and resending is refused after setup. Only SHA-256
+token hashes are stored. All invitation creation, resend, and setup attempts
+share the per-IP invitation rate limit.
+
 ## Email address changes
 
 1. The authenticated client calls `POST /v1/me/email` with `new_email` and the
@@ -538,9 +554,10 @@ tokens with the `Authorization` header and JSON request bodies.
 ## Rate limiting
 
 Application-level fixed-window limits (D1 counters, atomic upserts)
-protect `POST /v1/login`, `POST /v1/register`, `POST /v1/refresh`, and
-`POST /v1/verify-email` per client IP and, where an email is available,
-per normalized email. Repeated login failures also lock the account
+protect `POST /v1/login`, `POST /v1/register`, `POST /v1/refresh`,
+`POST /v1/verify-email`, invitation creation/resend, and password setup
+per client IP and, where an email is available, per normalized email.
+Repeated login failures also lock the account
 temporarily. Exceeding a limit returns `429 rate_limited` with
 `Retry-After`. Defaults and the `RATE_LIMIT_*` overrides are documented
 in the [API Reference](api.md#rate-limiting).
@@ -609,8 +626,8 @@ paths.
 
 Current local results:
 
-- `214 passed`
-- Coverage `93.64%` against a required minimum of `90%`
+- `220 passed`
+- Coverage `92.57%` against a required minimum of `90%`
 - Ruff lint and format checks pass
 - Pyright reports `0 errors`
 
@@ -639,6 +656,7 @@ deploy.
    - `CORS_ALLOW_ORIGINS`
    - `EMAIL_VERIFICATION_URL`
    - `EMAIL_CHANGE_VERIFICATION_URL`
+   - `INVITATION_SETUP_URL`
    - `JWT_ACTIVE_KID`
    - `JWT_ADDITIONAL_PUBLIC_KEYS`
 5. Confirm the custom domain route and Cloudflare zone.
@@ -806,7 +824,7 @@ The following are intentionally out of scope for v1:
 - SMS or phone verification.
 - MFA/TOTP.
 - OAuth or social login.
-- Admin/user-management API.
+- Admin/user-management API beyond invitation creation and resend.
 - Pagination or bulk user listing.
 - Idempotency keys.
 - OpenAPI/Swagger UI. API documentation is this document and the

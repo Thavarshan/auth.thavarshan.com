@@ -20,6 +20,7 @@ from auth_thavarshan_com.contracts.protocols.user_repository import (
 from auth_thavarshan_com.services.access_tokens import AccessTokenService
 from auth_thavarshan_com.services.authentication import AuthenticationService
 from auth_thavarshan_com.services.email_changes import EmailChangeService
+from auth_thavarshan_com.services.invitations import InvitationService
 from auth_thavarshan_com.services.password_changes import PasswordChangeService
 from auth_thavarshan_com.services.profile import ProfileService
 from auth_thavarshan_com.services.rate_limiting import RateLimitService
@@ -120,6 +121,14 @@ def get_password_change_service(request: Request) -> PasswordChangeService:
     )
 
 
+def get_invitation_service(request: Request) -> InvitationService:
+    """Resolve the invitation service."""
+    return cast(
+        "InvitationService",
+        get_container(request).resolve(InvitationService, request),
+    )
+
+
 def get_user_repository(request: Request) -> UserRepository:
     """Resolve the user repository for this request."""
     return cast(
@@ -161,6 +170,18 @@ async def current_user_id(request: Request) -> str:
     return user_id
 
 
+async def current_admin_id(request: Request) -> str:
+    """Require a valid bearer token belonging to an administrator."""
+    user_id = await current_user_id(request)
+    current = cast(
+        "Mapping[str, Any] | None",
+        getattr(request.state, "current_user", None),
+    )
+    if not isinstance(current, dict) or not int(current.get("is_admin", 0)):
+        raise ApiError(403, "admin_required", "Administrator access required")
+    return user_id
+
+
 def get_rate_limit_service(request: Request) -> RateLimitService:
     """Resolve the rate-limit service for this request."""
     return cast(
@@ -170,6 +191,7 @@ def get_rate_limit_service(request: Request) -> RateLimitService:
 
 
 CurrentUser = Annotated[str, Depends(current_user_id)]
+CurrentAdmin = Annotated[str, Depends(current_admin_id)]
 AccessTokenServiceDep = Annotated[
     AccessTokenService, Depends(get_access_token_service)
 ]
@@ -189,6 +211,9 @@ EmailChangeServiceDep = Annotated[
 ]
 PasswordChangeServiceDep = Annotated[
     PasswordChangeService, Depends(get_password_change_service)
+]
+InvitationServiceDep = Annotated[
+    InvitationService, Depends(get_invitation_service)
 ]
 RateLimitServiceDep = Annotated[
     RateLimitService, Depends(get_rate_limit_service)
