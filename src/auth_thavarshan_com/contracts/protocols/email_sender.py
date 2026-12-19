@@ -27,6 +27,18 @@ class EmailSender(Protocol):
         """
         ...
 
+    async def send_email_change_verification_email(
+        self, *, to_email: str, token: str
+    ) -> bool:
+        """Send a link to verify a newly requested email address."""
+        ...
+
+    async def send_email_change_notice(
+        self, *, to_email: str, new_email: str
+    ) -> bool:
+        """Notify the currently active address that a change was requested."""
+        ...
+
     async def send_account_email(
         self,
         *,

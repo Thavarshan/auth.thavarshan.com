@@ -25,6 +25,22 @@ class ResendEmailSender:
             self._env, to_email=to_email, token=token
         )
 
+    async def send_email_change_verification_email(
+        self, *, to_email: str, token: str
+    ) -> bool:
+        """Deliver the email-change verification message."""
+        return await email_delivery.send_email_change_verification_email(
+            self._env, to_email=to_email, token=token
+        )
+
+    async def send_email_change_notice(
+        self, *, to_email: str, new_email: str
+    ) -> bool:
+        """Notify the current address about the requested change."""
+        return await email_delivery.send_email_change_notice(
+            self._env, to_email=to_email, new_email=new_email
+        )
+
     async def send_account_email(
         self,
         *,

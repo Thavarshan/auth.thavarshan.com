@@ -16,6 +16,7 @@ For the endpoint-by-endpoint contract, see the [API Reference](api.md).
 - [Running the service locally](#running-the-service-locally)
 - [Client integration](#client-integration)
 - [Email verification](#email-verification)
+- [Email address changes](#email-address-changes)
 - [Token lifecycle](#token-lifecycle)
 - [CORS](#cors)
 - [Rate limiting](#rate-limiting)
@@ -123,9 +124,10 @@ values must be set as Worker secrets with `pywrangler secret put`.
 | `RESEND_API_KEY` | Production | none | Resend API key. |
 | `EMAIL_FROM` | Production | none | Verified Resend sender address. |
 | `EMAIL_VERIFICATION_URL` | No | `https://auth.thavarshan.com/verify-email` | Frontend route that receives `?token=...`. The API does not serve this page. |
+| `EMAIL_CHANGE_VERIFICATION_URL` | No | `https://auth.thavarshan.com/change-email` | Frontend route that receives the email-change `?token=...`. |
 
 Development mode is selected when `ENVIRONMENT` is `development`, `local`, or
-`test`. In development mode, the service logs the verification URL instead of
+`test`. In development mode, the service logs verification URLs instead of
 sending email and returns `email_verification_sent: false`.
 
 In production, missing `RESEND_API_KEY` or `EMAIL_FROM` fails closed. A
@@ -450,6 +452,24 @@ use a different email address.
 Development mode logs the verification URL and does not send email. Never use
 development mode in production.
 
+## Email address changes
+
+1. The authenticated client calls `POST /v1/me/email` with `new_email` and the
+   account's current `password`.
+2. The service checks address uniqueness and sends a confirmation link to the
+   new address, plus a security notice to the current address.
+3. The current email remains active while confirmation is pending. A later
+   request replaces the prior pending request and invalidates its token.
+4. The frontend receives the token at `EMAIL_CHANGE_VERIFICATION_URL` and
+   calls `POST /v1/me/email/confirm` with `{"token":"..."}`. No bearer token is
+   required for this endpoint.
+5. The service rechecks uniqueness and atomically consumes the token, changes
+   the account email, and sets `email_verified_at`.
+
+Email-change tokens are single-use, expire after 24 hours, and are stored only
+as SHA-256 hashes. If the requested address is claimed before confirmation,
+confirmation returns `409 email_in_use` and preserves the existing email.
+
 ## Token lifecycle
 
 | Token | Format | Lifetime | Storage |
@@ -457,6 +477,7 @@ development mode in production.
 | Access | JWT, EdDSA/Ed25519 | 15 minutes | Client memory |
 | Refresh | Opaque random string | 30 days | SHA-256 hash in D1 |
 | Email verification | Opaque random string | 24 hours | SHA-256 hash in D1 |
+| Email change | Opaque random string | 24 hours | SHA-256 hash in D1 |
 
 Access token claims:
 
@@ -565,8 +586,8 @@ paths.
 
 Current local results:
 
-- `90 passed`
-- Coverage `99.38%` against a required minimum of `90%`
+- `211 passed`
+- Coverage `93.91%` against a required minimum of `90%`
 - Ruff lint and format checks pass
 - Pyright reports `0 errors`
 
@@ -594,6 +615,7 @@ deploy.
 4. Set optional configuration:
    - `CORS_ALLOW_ORIGINS`
    - `EMAIL_VERIFICATION_URL`
+   - `EMAIL_CHANGE_VERIFICATION_URL`
    - `JWT_ACTIVE_KID`
    - `JWT_ADDITIONAL_PUBLIC_KEYS`
 5. Confirm the custom domain route and Cloudflare zone.
@@ -657,6 +679,7 @@ manual `pywrangler deploy` path remains available for break-glass deployments.
 - [ ] `RESEND_API_KEY` and `EMAIL_FROM` set.
 - [ ] Resend sender domain verified.
 - [ ] `EMAIL_VERIFICATION_URL` points to a real frontend route.
+- [ ] `EMAIL_CHANGE_VERIFICATION_URL` points to a real frontend route.
 - [ ] `CORS_ALLOW_ORIGINS` contains exact production origins.
 - [ ] WAF rate limits configured (optional outer layer).
 - [ ] Custom domain resolves over HTTPS.
@@ -760,7 +783,6 @@ The following are intentionally out of scope for v1:
 - SMS or phone verification.
 - MFA/TOTP.
 - OAuth or social login.
-- Email address changes.
 - Password changes.
 - Admin/user-management API.
 - Pagination or bulk user listing.

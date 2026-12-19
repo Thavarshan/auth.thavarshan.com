@@ -10,20 +10,44 @@ from typing import Any, cast
 
 from fastapi import APIRouter, Request, Response
 
-from auth_thavarshan_com.api.dependencies import CurrentUser, ProfileServiceDep
+from auth_thavarshan_com.api.dependencies import (
+    CurrentUser,
+    EmailChangeServiceDep,
+    ProfileServiceDep,
+    RateLimitServiceDep,
+)
 from auth_thavarshan_com.contracts.errors import (
     AdminProtectedError,
+    DuplicateEmailError,
     DuplicateUsernameError,
+    EmailDeliveryError,
+    EmailUnchangedError,
     InactiveAccountError,
+    InvalidCredentialsError,
+    InvalidEmailChangeTokenError,
     UserNotFoundError,
 )
 from auth_thavarshan_com.contracts.errors.api_error import ApiError
 from auth_thavarshan_com.contracts.models import (
+    ChangeEmailRequest,
+    ConfirmEmailChangeRequest,
+    EmailChangeResponse,
+    MessageResponse,
     UpdateProfileRequest,
     UserResponse,
 )
 
 router = APIRouter()
+
+
+def _client_ip(request: Request) -> str:
+    """Use Cloudflare's client address, with the local ASGI host as fallback."""
+    forwarded = request.headers.get("cf-connecting-ip", "").strip()
+    if forwarded:
+        return forwarded
+    if request.client is not None:
+        return request.client.host
+    return "unknown"
 
 
 @router.get("/v1/me", response_model=UserResponse)
@@ -82,6 +106,115 @@ async def update_me(
             409, "username_in_use", "This username is already taken"
         ) from exc
     return UserResponse(**user)
+
+
+@router.post(
+    "/v1/me/email",
+    response_model=EmailChangeResponse,
+    status_code=202,
+)
+async def request_email_change(
+    body: ChangeEmailRequest,
+    user_id: CurrentUser,
+    request: Request,
+    email_changes: EmailChangeServiceDep,
+    rate_limiter: RateLimitServiceDep,
+) -> EmailChangeResponse:
+    """Request a password-confirmed change without changing the active email."""
+    cached = cast(
+        "dict[str, Any] | None", getattr(request.state, "current_user", None)
+    )
+    current_email = (
+        str(cached.get("email", "")) if isinstance(cached, dict) else ""
+    )
+    if current_email:
+        retry_after = await rate_limiter.check_login(
+            _client_ip(request), current_email
+        )
+        if retry_after is not None:
+            raise ApiError(
+                429,
+                "rate_limited",
+                "Too many attempts; please try again later",
+                headers={"Retry-After": str(retry_after)},
+            )
+    try:
+        sent = await email_changes.request_change(
+            user_id,
+            new_email=str(body.new_email),
+            password=body.password,
+        )
+    except UserNotFoundError as exc:
+        raise ApiError(
+            401, "invalid_token", "Invalid or expired access token"
+        ) from exc
+    except InactiveAccountError as exc:
+        raise ApiError(403, "account_inactive", "Account is inactive") from exc
+    except InvalidCredentialsError as exc:
+        if current_email:
+            await rate_limiter.record_login_failure(current_email)
+        raise ApiError(
+            401, "invalid_credentials", "Current password is incorrect"
+        ) from exc
+    except EmailUnchangedError as exc:
+        raise ApiError(
+            409, "email_unchanged", "This is already your current email"
+        ) from exc
+    except DuplicateEmailError as exc:
+        raise ApiError(
+            409, "email_in_use", "An account with this email already exists"
+        ) from exc
+    except EmailDeliveryError as exc:
+        raise ApiError(
+            503,
+            "email_delivery_failed",
+            "Verification email could not be sent; please try again",
+        ) from exc
+    if current_email:
+        await rate_limiter.record_login_success(current_email)
+    return EmailChangeResponse(
+        message=(
+            "Confirm the change using the verification link sent to the "
+            "new address"
+            if sent
+            else "Email change requested"
+        ),
+        email_verification_sent=sent,
+    )
+
+
+@router.post(
+    "/v1/me/email/confirm",
+    response_model=MessageResponse,
+)
+async def confirm_email_change(
+    body: ConfirmEmailChangeRequest,
+    request: Request,
+    email_changes: EmailChangeServiceDep,
+    rate_limiter: RateLimitServiceDep,
+) -> MessageResponse:
+    """Confirm a pending email change using its emailed one-time token."""
+    retry_after = await rate_limiter.check_verify_email(_client_ip(request))
+    if retry_after is not None:
+        raise ApiError(
+            429,
+            "rate_limited",
+            "Too many attempts; please try again later",
+            headers={"Retry-After": str(retry_after)},
+        )
+    try:
+        await email_changes.confirm_change(body.token)
+    except InvalidEmailChangeTokenError as exc:
+        raise ApiError(
+            400,
+            "invalid_email_change_token",
+            "Email-change token is invalid or expired",
+        ) from exc
+    except DuplicateEmailError as exc:
+        raise ApiError(
+            409, "email_in_use", "An account with this email already exists"
+        ) from exc
+    return MessageResponse(message="Email address updated")
 
 
 @router.delete("/v1/me", status_code=204)

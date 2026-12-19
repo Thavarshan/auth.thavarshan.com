@@ -207,9 +207,17 @@ def outbox() -> list[tuple[str, str]]:
     return []
 
 
+@pytest.fixture
+def email_notices() -> list[tuple[str, str]]:
+    """Collect old-address email-change notices."""
+    return []
+
+
 @pytest.fixture(autouse=True)
 def capture_email(
-    monkeypatch: pytest.MonkeyPatch, outbox: list[tuple[str, str]]
+    monkeypatch: pytest.MonkeyPatch,
+    outbox: list[tuple[str, str]],
+    email_notices: list[tuple[str, str]],
 ) -> None:
     """Patch the email boundary so tests do not contact an external provider."""
 
@@ -217,7 +225,27 @@ def capture_email(
         outbox.append((to_email, token))
         return True
 
+    async def fake_send_email_change(
+        env: Any, *, to_email: str, token: str
+    ) -> bool:
+        outbox.append((to_email, token))
+        return True
+
+    async def fake_email_change_notice(
+        env: Any, *, to_email: str, new_email: str
+    ) -> bool:
+        email_notices.append((to_email, new_email))
+        return True
+
     monkeypatch.setattr(email_delivery, "send_verification_email", fake_send)
+    monkeypatch.setattr(
+        email_delivery,
+        "send_email_change_verification_email",
+        fake_send_email_change,
+    )
+    monkeypatch.setattr(
+        email_delivery, "send_email_change_notice", fake_email_change_notice
+    )
 
 
 @pytest.fixture

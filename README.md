@@ -53,7 +53,8 @@ email protocols, and D1 access uses parameterized prepared statements.
 │   ├── 0003_username.sql
 │   ├── 0004_webhooks.sql
 │   ├── 0005_rate_limits.sql
-│   └── 0006_token_version.sql
+│   ├── 0006_token_version.sql
+│   └── 0007_email_changes.sql
 ├── pyproject.toml
 ├── scripts/
 │   └── seed_admin.py
@@ -172,6 +173,7 @@ values must be set as Worker secrets with `pywrangler secret put`.
 | `RESEND_API_KEY` | Production | Resend API key. |
 | `EMAIL_FROM` | Production | Verified sender address. |
 | `EMAIL_VERIFICATION_URL` | No | Frontend route that consumes the verification token. Set this explicitly; the API does not serve a verification page. Defaults to `https://auth.thavarshan.com/verify-email`. |
+| `EMAIL_CHANGE_VERIFICATION_URL` | No | Frontend route for confirming a requested email change. Defaults to `https://auth.thavarshan.com/change-email`. |
 | `WEBHOOK_URLS` | No | Comma-separated lifecycle webhook endpoint URLs. Empty disables webhook delivery. |
 | `RATE_LIMIT_WINDOW_SECONDS` | No | Fixed rate-limit window for all routes. Default `60`. |
 | `RATE_LIMIT_LOGIN_IP_MAX` / `RATE_LIMIT_LOGIN_EMAIL_MAX` | No | Login attempts per window per IP / per email. Defaults `10` / `5`. |
@@ -181,10 +183,9 @@ values must be set as Worker secrets with `pywrangler secret put`.
 | `RATE_LIMIT_INTROSPECT_IP_MAX` | No | Introspection calls per window per IP. Default `60`. |
 | `RATE_LIMIT_LOGIN_LOCKOUT_THRESHOLD` / `RATE_LIMIT_LOGIN_LOCKOUT_WINDOW_SECONDS` | No | Consecutive login failures triggering lockout / lockout window. Defaults `10` / `900`. |
 
-In development, `EMAIL_VERIFICATION_URL` is logged with the verification token
-and `email_verification_sent` is returned as `false`. Never use development
-mode in production. In production, missing Resend configuration fails closed
-with an email delivery error.
+In development, verification URLs are logged and `email_verification_sent` is
+returned as `false`. Never use development mode in production. In production,
+missing Resend configuration fails closed with an email delivery error.
 
 ### Key rotation
 
@@ -243,6 +244,8 @@ Do not apply remote migrations until the target database is confirmed.
   revocation, replacement session, user foreign key.
 - `email_verification_tokens`: single-use SHA-256 token hash, expiry, used
   timestamp, user foreign key.
+- `email_change_requests`: one pending email change per user, with a hashed
+  single-use token and expiry; deleting the user cascades the request.
 - `webhook_deliveries`: outbound webhook outbox — event id/type, endpoint
   URL, JSON payload, delivery status (`pending`/`delivered`/`dead`),
   attempts, next-attempt time, and last error.
@@ -284,6 +287,8 @@ Validation errors may include a `fields` object.
 | `POST` | `/v1/introspect` | None | Definitive access-token validity/revocation check. |
 | `GET` | `/v1/me` | Bearer access token | Return the current user profile. |
 | `PATCH` | `/v1/me` | Bearer access token | Update the current user profile. |
+| `POST` | `/v1/me/email` | Bearer access token | Request a password-confirmed email change. |
+| `POST` | `/v1/me/email/confirm` | Email token in body | Confirm the new email address. |
 | `DELETE` | `/v1/me` | Bearer access token | Permanently delete the current user account. |
 | `GET` | `/.well-known/jwks.json` | None | Public JWKS for token verification. |
 
@@ -395,6 +400,8 @@ curl -X POST http://127.0.0.1:8787/v1/logout-all \
 - Access token: JWT, EdDSA/Ed25519, 15 minutes.
 - Refresh token: opaque `secrets.token_urlsafe(48)`, 30 days, stored as SHA-256.
 - Email verification token: opaque `secrets.token_urlsafe(32)`, 24 hours,
+  stored as SHA-256.
+- Email-change token: opaque `secrets.token_urlsafe(32)`, 24 hours,
   stored as SHA-256.
 - JWT claims: `sub`, `iss`, `aud`, `iat`, `exp`, `jti`, `ver` (token
   version).
@@ -511,8 +518,8 @@ uv run pytest
 
 Current local results:
 
-- `203 passed`
-- Coverage `95.46%` with a required minimum of `90%`
+- `211 passed`
+- Coverage `93.91%` with a required minimum of `90%`
 - Ruff checks pass
 - Ruff format check passes
 - Pyright reports `0 errors`

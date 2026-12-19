@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from .change_email_request import ChangeEmailRequest
+from .confirm_email_change_request import ConfirmEmailChangeRequest
+from .email_change_response import EmailChangeResponse
 from .health_response import HealthResponse
 from .introspect_request import IntrospectRequest
 from .introspect_response import IntrospectResponse
@@ -18,6 +21,9 @@ from .user_response import UserResponse
 from .verify_email_request import VerifyEmailRequest
 
 __all__ = [
+    "ChangeEmailRequest",
+    "ConfirmEmailChangeRequest",
+    "EmailChangeResponse",
     "HealthResponse",
     "IntrospectRequest",
     "IntrospectResponse",

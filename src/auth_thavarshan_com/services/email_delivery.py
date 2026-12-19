@@ -7,6 +7,7 @@ the standard library transport in a worker thread.
 from __future__ import annotations
 
 import asyncio
+import html
 import importlib
 import json
 import logging
@@ -41,6 +42,20 @@ def verification_url(env: Any, token: str) -> str:
             "https://auth.thavarshan.com/verify-email",
         )
         or "https://auth.thavarshan.com/verify-email"
+    )
+    separator = "&" if "?" in base else "?"
+    return f"{base}{separator}token={quote(token, safe='')}"
+
+
+def email_change_verification_url(env: Any, token: str) -> str:
+    """Build the configured frontend URL for confirming an email change."""
+    base = (
+        env_value(
+            env,
+            "EMAIL_CHANGE_VERIFICATION_URL",
+            "https://auth.thavarshan.com/change-email",
+        )
+        or "https://auth.thavarshan.com/change-email"
     )
     separator = "&" if "?" in base else "?"
     return f"{base}{separator}token={quote(token, safe='')}"
@@ -139,6 +154,107 @@ async def send_verification_email(
             "email.delivery_failed",
             level=logging.WARNING,
             fields={"reason": "transport_failed"},
+        )
+        raise
+    return True
+
+
+async def send_email_change_verification_email(
+    env: Any, *, to_email: str, token: str
+) -> bool:
+    """Deliver a one-time email-change confirmation link."""
+    api_key = env_value(env, "RESEND_API_KEY")
+    sender = env_value(env, "EMAIL_FROM")
+    url = email_change_verification_url(env, token)
+    if not api_key or not sender:
+        if is_development(env):
+            logger.warning("Development email-change verification URL: %s", url)
+            return False
+        log_event(
+            logger,
+            "email.delivery_failed",
+            level=logging.WARNING,
+            fields={"reason": "not_configured", "kind": "email_change"},
+        )
+        raise EmailDeliveryError("Email delivery is not configured")
+    payload: dict[str, Any] = {
+        "from": sender,
+        "to": [to_email],
+        "subject": "Confirm your new email address",
+        "text": (
+            "Confirm your new email address by opening this link:\n\n"
+            f"{url}\n\n"
+            "Your current address will remain active until you confirm. "
+            "If you did not request this change, ignore this message."
+        ),
+        "html": (
+            "<p>Confirm your new email address by opening this link:</p>"
+            f'<p><a href="{url}">{url}</a></p>'
+            "<p>Your current address will remain active until you confirm. "
+            "If you did not request this change, ignore this message.</p>"
+        ),
+    }
+    try:
+        await _post_resend(api_key, payload)
+    except EmailDeliveryError:
+        log_event(
+            logger,
+            "email.delivery_failed",
+            level=logging.WARNING,
+            fields={"reason": "transport_failed", "kind": "email_change"},
+        )
+        raise
+    return True
+
+
+async def send_email_change_notice(
+    env: Any, *, to_email: str, new_email: str
+) -> bool:
+    """Notify the active address that a new address was requested."""
+    api_key = env_value(env, "RESEND_API_KEY")
+    sender = env_value(env, "EMAIL_FROM")
+    if not api_key or not sender:
+        if is_development(env):
+            logger.info("Development email-change notice skipped")
+            return False
+        log_event(
+            logger,
+            "email.delivery_failed",
+            level=logging.WARNING,
+            fields={"reason": "not_configured", "kind": "email_change_notice"},
+        )
+        raise EmailDeliveryError("Email delivery is not configured")
+    text = (
+        f"A request was made to change this account's email address to "
+        f"{new_email}.\n\nThe current address remains active until the new "
+        "address is verified. If you did not request this change, secure "
+        "your account immediately."
+    )
+    html_copy = (
+        "<p>A request was made to change this account's email address to "
+        f"{html.escape(new_email, quote=True)}.</p>"
+        "<p>The current address remains active until the new address is "
+        "verified. If you did not request this change, secure your account "
+        "immediately.</p>"
+    )
+    payload: dict[str, Any] = {
+        "from": sender,
+        "to": [to_email],
+        "subject": "An email address change was requested",
+        "text": text,
+        "html": html_copy,
+    }
+    try:
+        await _post_resend(api_key, payload)
+    except EmailDeliveryError:
+        log_event(
+            logger,
+            "email.delivery_failed",
+            level=logging.WARNING,
+            fields={
+                "reason": "transport_failed",
+                "kind": "email_change_notice",
+            },
         )
         raise
     return True

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from auth_thavarshan_com.contracts.protocols.d1_statement import D1Statement
 from auth_thavarshan_com.contracts.protocols.database import Database
+from auth_thavarshan_com.contracts.protocols.email_change_repository import (
+    EmailChangeRepository,
+)
 from auth_thavarshan_com.contracts.protocols.email_sender import EmailSender
 from auth_thavarshan_com.contracts.protocols.rate_limit_repository import (
     RateLimitRepository,
@@ -24,6 +27,7 @@ from auth_thavarshan_com.contracts.protocols.webhook_repository import (
 __all__ = [
     "D1Statement",
     "Database",
+    "EmailChangeRepository",
     "EmailSender",
     "RateLimitRepository",
     "SessionRepository",

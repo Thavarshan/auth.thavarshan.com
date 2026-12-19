@@ -20,6 +20,10 @@ class UserRepository(Protocol):
         """Fetch a user by email, including authentication fields."""
         ...
 
+    async def get_auth_by_id(self, user_id: str) -> Mapping[str, Any] | None:
+        """Fetch authentication fields for an identified account."""
+        ...
+
     async def find_by_username(self, username: str) -> Mapping[str, Any] | None:
         """Fetch a user by username, returning at least its identifier."""
         ...

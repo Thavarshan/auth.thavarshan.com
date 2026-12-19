@@ -47,6 +47,15 @@ class D1UserRepository:
             (normalize_email(email),),
         )
 
+    async def get_auth_by_id(self, user_id: str) -> Mapping[str, Any] | None:
+        """Fetch only credential and account-state fields for a user ID."""
+        return await fetch_one(
+            self._db,
+            "SELECT id, email, password_hash, is_active "
+            "FROM users WHERE id = ?",
+            (user_id,),
+        )
+
     async def find_by_username(self, username: str) -> Mapping[str, Any] | None:
         """Fetch a user by username; callers only need its identifier."""
         return await fetch_one(

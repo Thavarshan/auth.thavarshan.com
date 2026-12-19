@@ -29,6 +29,7 @@ the [Usage Guide](usage.md) are the API contract.
 - [Token revocation](#token-revocation)
 - [Current user](#current-user)
 - [Update current user](#update-current-user)
+- [Change email address](#change-email-address)
 - [Delete current user](#delete-current-user)
 - [JWKS](#jwks)
 - [Data models](#data-models)
@@ -125,10 +126,12 @@ Validation errors include a `fields` array:
 | `validation_error`             | `422`       | Request body, query, or path validation failed.                                     |
 | `payload_too_large`            | `413`       | Request body exceeds 16 KiB.                                                        |
 | `email_in_use`                 | `409`       | An account with this email already exists.                                          |
+| `email_unchanged`              | `409`       | The requested email is already the account's current email.                         |
 | `username_in_use`              | `409`       | The requested username is already taken by another account.                         |
 | `rate_limited`                 | `429`       | Too many attempts for this IP/email; see `Retry-After`.                             |
 | `email_delivery_failed`        | `503`       | Verification email could not be sent.                                               |
 | `invalid_verification_token`   | `400`       | Verification token is invalid, expired, or already used.                            |
+| `invalid_email_change_token`   | `400`       | Email-change token is invalid, expired, or already used.                            |
 | `invalid_credentials`          | `401`       | Email or password is incorrect.                                                     |
 | `email_not_verified`           | `403`       | The account exists but the email is not verified.                                   |
 | `account_inactive`             | `403`       | The account is deactivated.                                                         |
@@ -144,6 +147,7 @@ Validation errors include a `fields` array:
 | --------------------------- | --------------------------------------------------------- |
 | `200 OK`                    | Successful read or token operation.                       |
 | `201 Created`               | Registration succeeded.                                   |
+| `202 Accepted`              | Email-change request accepted; confirmation link sent.    |
 | `204 No Content`            | Logout or account deletion succeeded.                     |
 | `400 Bad Request`           | Invalid verification token.                               |
 | `401 Unauthorized`          | Authentication or refresh failure.                        |
@@ -170,6 +174,8 @@ Validation errors include a `fields` array:
 | `POST`   | `/v1/introspect`    | None                  | `200` |
 | `GET`    | `/v1/me`            | Bearer access token   | `200` |
 | `PATCH`  | `/v1/me`            | Bearer access token   | `200` |
+| `POST`   | `/v1/me/email`      | Bearer access token   | `202` |
+| `POST`   | `/v1/me/email/confirm` | Email token in body | `200` |
 | `DELETE` | `/v1/me`            | Bearer access token   | `204` |
 | `GET`    | `/.well-known/jwks.json` | None                  | `200` |
 
@@ -741,6 +747,99 @@ Returns the updated `UserResponse`.
 - An empty JSON object is rejected.
 - Existing access and refresh tokens remain valid after a profile update.
 
+## Change email address
+
+### `POST /v1/me/email`
+
+Request a change to the authenticated account's email address. The current
+password is required. The existing address remains active until the new
+address is confirmed.
+
+**Authentication:** Bearer access token.
+
+**Request body:**
+
+| Field       | Type   | Required | Rules |
+| ----------- | ------ | -------- | ----- |
+| `new_email` | string | Yes      | Valid email address, normalized to lowercase. |
+| `password`  | string | Yes      | The account's current password. |
+
+**Example request:**
+
+```bash
+curl -X POST https://auth.thavarshan.com/v1/me/email \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "{\"new_email\":\"ada.new@example.com\",\"password\":\"$CURRENT_PASSWORD\"}"
+```
+
+**Success:** `202 Accepted`
+
+```json
+{
+  "message": "Confirm the change using the verification link sent to the new address",
+  "email_verification_sent": true
+}
+```
+
+The service sends a verification message to the new address and a security
+notice to the current address. A new request replaces any earlier pending
+request for this account and invalidates its token. In development,
+`email_verification_sent` is `false` because delivery is intentionally skipped.
+
+**Errors:**
+
+| Status | Code                   | Cause |
+| ------ | ---------------------- | ----- |
+| `401`  | `invalid_credentials`  | Current password is incorrect. |
+| `401`  | `missing_token`        | Missing bearer access token. |
+| `401`  | `invalid_token`        | Access token is invalid or expired. |
+| `403`  | `account_inactive`     | Account is deactivated. |
+| `429`  | `rate_limited`         | Too many email-change attempts from this IP or account. |
+| `409`  | `email_in_use`         | Address belongs to another account. |
+| `409`  | `email_unchanged`      | Address is already the account's current address. |
+| `503`  | `email_delivery_failed`| Verification email could not be sent. |
+| `422`  | `validation_error`     | Invalid body or email address. |
+
+### `POST /v1/me/email/confirm`
+
+Confirm the change using the one-time token sent to the new address. This
+endpoint does not require a bearer token; possession of the high-entropy token
+is the proof of access to that address.
+
+**Request body:**
+
+| Field   | Type   | Required | Rules |
+| ------- | ------ | -------- | ----- |
+| `token` | string | Yes      | The token from the email link. |
+
+**Example request:**
+
+```bash
+curl -X POST https://auth.thavarshan.com/v1/me/email/confirm \
+  -H 'Content-Type: application/json' \
+  -d "{\"token\":\"$EMAIL_CHANGE_TOKEN\"}"
+```
+
+**Success:** `200 OK`
+
+```json
+{"message":"Email address updated"}
+```
+
+Tokens are SHA-256 hashed at rest, expire after 24 hours, and are single-use.
+The email address and `email_verified_at` are updated together only after
+confirmation. The address is checked again at confirmation; if another account
+claimed it in the meantime, the request returns `409 email_in_use` and leaves
+the current email unchanged.
+
+| Status | Code                        | Cause |
+| ------ | --------------------------- | ----- |
+| `400`  | `invalid_email_change_token`| Token is invalid, expired, or already used. |
+| `409`  | `email_in_use`              | Address became unavailable before confirmation. |
+| `429`  | `rate_limited`              | Verification attempt limit exceeded. |
+| `422`  | `validation_error`          | Missing or malformed token. |
+
 ## Delete current user
 
 ### `DELETE /v1/me`
@@ -1191,7 +1290,6 @@ The following are not part of the v1 API:
 - SMS or phone verification.
 - MFA/TOTP.
 - OAuth or social login.
-- Email address changes.
 - Password changes.
 - Admin or user-management endpoints.
 - Pagination or bulk listing.
