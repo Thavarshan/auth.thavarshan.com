@@ -15,7 +15,6 @@ from auth_thavarshan_com.contracts.errors.duplicate_email_error import (
 from auth_thavarshan_com.contracts.errors.email_delivery_error import (
     EmailDeliveryError,
 )
-from auth_thavarshan_com.core.passwords import hash_password
 from auth_thavarshan_com.core.time import add_seconds, to_iso, utc_now
 from auth_thavarshan_com.core.validation import (
     normalize_email,
@@ -37,6 +36,9 @@ if TYPE_CHECKING:
         UserRepository,
         VerificationRepository,
     )
+    from auth_thavarshan_com.contracts.protocols.password_hasher import (
+        PasswordHasher,
+    )
     from auth_thavarshan_com.services.webhooks import WebhookService
 
 
@@ -52,12 +54,14 @@ class RegistrationService:
         users: UserRepository,
         verifications: VerificationRepository,
         email_sender: EmailSender,
+        password_hasher: PasswordHasher,
         webhooks: WebhookService | None = None,
     ) -> None:
         """Connect user creation, verification, email, and optional webhooks."""
         self._users = users
         self._verifications = verifications
         self._email_sender = email_sender
+        self._password_hasher = password_hasher
         self._webhooks = webhooks
 
     async def register(
@@ -82,7 +86,7 @@ class RegistrationService:
 
         now_dt = utc_now()
         now = to_iso(now_dt)
-        password_hash = hash_password(password)
+        password_hash = await self._password_hasher.hash_password(password)
         user_id = await create_user_with_generated_username(
             self._users,
             first_name=first_name,

@@ -3,7 +3,8 @@
 Private authentication and identity service for `auth.thavarshan.com`.
 
 The service runs FastAPI on a Python 3.13 Cloudflare Worker. It stores data in
-Cloudflare D1 and signs JWTs with Ed25519. It hashes passwords with Argon2id.
+Cloudflare D1 and signs JWTs with Ed25519. It delegates Argon2id password
+hashing and verification to [Argonaut](https://argonaut.thavarshan.com/).
 The service also supports rotating refresh tokens, Resend email verification,
 invitation-based onboarding, self-service profiles, and administrator roles.
 
@@ -21,7 +22,7 @@ invitation-based onboarding, self-service profiles, and administrator roles.
 - Cloudflare Python Workers (`workers-py`, `pywrangler`)
 - Cloudflare D1
 - PyJWT with EdDSA / Ed25519
-- Argon2id (`argon2-cffi`)
+- Argonaut password-hashing service (signed HMAC requests)
 - Resend HTTP API for email
 - `uv` for dependency management
 - `pytest`, Ruff, and Pyright for quality checks
@@ -176,6 +177,8 @@ values must be set as Worker secrets with `pywrangler secret put`.
 | `JWT_PRIVATE_KEY` | Yes | Base64 raw 32-byte Ed25519 seed or PEM PKCS#8 private key. |
 | `JWT_ACTIVE_KID` | No | Key ID used for new JWTs. Derived from the public key when omitted. |
 | `JWT_ADDITIONAL_PUBLIC_KEYS` | No | JSON object mapping key IDs to base64 raw Ed25519 public keys or PEM public keys, for key rotation. |
+| `ARGONAUT_URL` | No | Argonaut service base URL. Defaults to `https://argonaut.thavarshan.com`. |
+| `ARGONAUT_HMAC_SECRET` | Yes | Shared secret (32+ UTF-8 bytes) for Argonaut request signing. Store it as a Worker secret. |
 | `RESEND_API_KEY` | Production | Resend API key. |
 | `EMAIL_FROM` | Production | Verified sender address. |
 | `EMAIL_VERIFICATION_URL` | No | Frontend route that consumes the verification token. Set this explicitly; the API does not serve a verification page. Defaults to `https://auth.thavarshan.com/verify-email`. |
@@ -481,10 +484,9 @@ See the [API Reference](docs/api.md#observability) for all event names.
 
 ## Security notes
 
-- Password hashing uses Argon2id with `time_cost=2`, `memory_cost=19456`,
-  `parallelism=1`, `hash_len=32`, and `salt_len=16`.
-- Login performs a dummy Argon2 verification for unknown accounts to reduce
-  timing differences.
+- Password operations call Argonaut over TLS with timestamped HMAC
+  authentication. Argonaut uses Argon2id with `m=19456 KiB`, `t=2`, and `p=1`.
+- Login asks Argonaut to run its dummy verification path for unknown accounts.
 - JWT verification restricts algorithms to EdDSA and validates issuer,
   audience, expiry, and issued-at time.
 - Responses include HSTS, CSP, referrer policy, content-type sniffing
@@ -494,25 +496,9 @@ See the [API Reference](docs/api.md#observability) for all event names.
 - CORS is deny-by-default unless `CORS_ALLOW_ORIGINS` is configured.
 - Secrets must be stored as Worker secrets, not in `wrangler.jsonc` or source.
 
-### Cloudflare free-plan CPU limitation
-
-Local Argon2id hashing takes about 29 ms. Verification takes about 19 ms.
-Workers Free allows 10 ms CPU per invocation. Production password hashing
-will likely exceed this limit. Treat this as a deployment blocker for
-production authentication on the free plan.
-
-Recommended options:
-
-1. Use the Workers Paid plan and measure actual Worker CPU usage.
-2. Move password hashing to a dedicated service if the paid plan is not
-   acceptable.
-
-Do not silently weaken Argon2id parameters to fit the free plan without a
-security review.
-
-The current deployment completed Argon2id hashing before it found missing
-email configuration. Its CPU allocation was sufficient for that request.
-This does not prove that Workers Free can support the service.
+Password derivation runs in Argonaut rather than inside the Worker, avoiding
+the Worker CPU limit for Argon2id. Authentication fails closed if Argonaut is
+unavailable; configure its URL and shared HMAC secret before deployment.
 
 ### Rate limiting
 
@@ -638,14 +624,15 @@ The CI workflow also deploys to production on `main` after all checks pass and
 the Cloudflare secrets are present. Both paths use the same
 `pywrangler deploy` command.
 
-Do not deploy with the placeholder D1 ID, missing JWT key, or missing
-production email configuration.
+Do not deploy with the placeholder D1 ID, missing JWT key, Argonaut HMAC
+secret, or production email configuration.
 
 ## Admin seeding
 
 `scripts/seed_admin.py` creates or updates a permanent admin account. It reads
-credentials from environment variables, hashes the password with Argon2id, and
-applies an upsert to D1. Never commit admin credentials.
+credentials from environment variables, asks Argonaut to hash the password,
+and applies an upsert to D1. Set `ARGONAUT_HMAC_SECRET` before running it.
+Never commit admin credentials.
 
 ```bash
 export ADMIN_EMAIL="admin@example.com"
@@ -653,6 +640,8 @@ export ADMIN_PASSWORD="use-a-strong-password"
 export ADMIN_FIRST_NAME="Admin"
 export ADMIN_LAST_NAME="User"
 export ADMIN_PHONE="+15555550123"
+# Export the same 32+ byte UTF-8 secret configured on Argonaut.
+export ARGONAUT_HMAC_SECRET="..."
 
 uv run python scripts/seed_admin.py --remote
 ```
@@ -670,7 +659,7 @@ existing credentials deliberately.
 Verify current Cloudflare limits before relying on the free plan. The main
 known risks are:
 
-- Argon2id CPU usage versus the Workers free-plan 10 ms CPU limit.
+- Argonaut service availability and latency.
 - D1 daily read/write quotas under authentication traffic.
 - WAF rate-limiting availability and rule limits on the selected plan.
 - Custom domain and DNS requirements.

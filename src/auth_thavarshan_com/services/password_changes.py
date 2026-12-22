@@ -12,14 +12,15 @@ from auth_thavarshan_com.contracts.errors import (
     UserNotFoundError,
 )
 from auth_thavarshan_com.core.passwords import (
-    hash_password,
     validate_password_strength,
-    verify_password,
 )
 from auth_thavarshan_com.core.time import now_iso
 
 if TYPE_CHECKING:
     from auth_thavarshan_com.contracts.protocols.email_sender import EmailSender
+    from auth_thavarshan_com.contracts.protocols.password_hasher import (
+        PasswordHasher,
+    )
     from auth_thavarshan_com.contracts.protocols.user_repository import (
         UserRepository,
     )
@@ -34,11 +35,13 @@ class PasswordChangeService:
         users: UserRepository,
         sessions: SessionService,
         emails: EmailSender,
+        password_hasher: PasswordHasher,
     ) -> None:
         """Connect user lookup, session revocation, and email delivery."""
         self._users = users
         self._sessions = sessions
         self._emails = emails
+        self._password_hasher = password_hasher
 
     async def change_password(
         self,
@@ -53,12 +56,16 @@ class PasswordChangeService:
             raise UserNotFoundError
         if not int(account["is_active"]):
             raise InactiveAccountError
-        if not verify_password(current_password, str(account["password_hash"])):
+        if not await self._password_hasher.verify_password(
+            current_password, str(account["password_hash"])
+        ):
             raise InvalidCredentialsError
 
         validate_password_strength(new_password)
         await self._users.update_password_hash(
-            user_id, hash_password(new_password), now=now_iso()
+            user_id,
+            await self._password_hasher.hash_password(new_password),
+            now=now_iso(),
         )
         # This revokes refresh sessions and bumps token_version.
         # The access token for this request then becomes invalid.

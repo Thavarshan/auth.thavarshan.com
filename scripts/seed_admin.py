@@ -2,14 +2,15 @@
 """Seed or update a permanent admin account in D1.
 
 The script validates admin details with the same helpers used by the API,
-hashes the password with Argon2id, and applies a single idempotent upsert
-through Wrangler. Run it with ``--local`` for the local D1 database or
-``--remote`` for production.
+delegates password hashing to Argonaut, and applies a single idempotent
+upsert through Wrangler. Run it with ``--local`` for the local D1 database
+or ``--remote`` for production.
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import os
 import shutil
 import subprocess
@@ -20,16 +21,14 @@ from pathlib import Path
 
 from pydantic import EmailStr, TypeAdapter
 
-from auth_thavarshan_com.core.passwords import (
-    hash_password,
-    validate_password_strength,
-)
+from auth_thavarshan_com.core.passwords import validate_password_strength
 from auth_thavarshan_com.core.time import now_iso
 from auth_thavarshan_com.core.validation import (
     normalize_email,
     normalize_name,
     normalize_phone,
 )
+from auth_thavarshan_com.services.password_hasher import ArgonautPasswordHasher
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -128,13 +127,16 @@ def main() -> None:
             file=sys.stderr,
         )
 
+    password_hash = asyncio.run(
+        ArgonautPasswordHasher.from_env(os.environ).hash_password(password)
+    )
     sql = _build_sql(
         user_id=str(uuid.uuid4()),
         first_name=normalize_name(_required("ADMIN_FIRST_NAME")),
         last_name=normalize_name(_required("ADMIN_LAST_NAME")),
         email=email,
         phone=normalize_phone(_required("ADMIN_PHONE")),
-        password_hash=hash_password(password),
+        password_hash=password_hash,
         now=now_iso(),
     )
 

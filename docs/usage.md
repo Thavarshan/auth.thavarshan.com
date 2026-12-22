@@ -37,7 +37,7 @@ The service is a Python 3.13 FastAPI application deployed as a Cloudflare
 Python Worker. It provides:
 
 - User registration with email verification.
-- Argon2id password hashing.
+- Argon2id password hashing and verification through Argonaut.
 - Ed25519-signed JWT access tokens.
 - Rotating opaque refresh tokens.
 - Session logout and logout-all.
@@ -124,6 +124,8 @@ values must be set as Worker secrets with `pywrangler secret put`.
 | `JWT_PRIVATE_KEY` | Yes | none | Base64 raw 32-byte Ed25519 seed or PEM PKCS#8 private key. |
 | `JWT_ACTIVE_KID` | No | derived | Key ID used for new JWTs. |
 | `JWT_ADDITIONAL_PUBLIC_KEYS` | No | none | JSON object of `kid` to base64 raw or PEM Ed25519 public key. |
+| `ARGONAUT_URL` | No | `https://argonaut.thavarshan.com` | Argonaut service base URL. |
+| `ARGONAUT_HMAC_SECRET` | Yes | none | Shared secret (at least 32 UTF-8 bytes) for signed password-hashing requests. Store it as a Worker secret. |
 | `RESEND_API_KEY` | Production | none | Resend API key. |
 | `EMAIL_FROM` | Production | none | Verified Resend sender address. |
 | `EMAIL_VERIFICATION_URL` | No | `https://auth.thavarshan.com/verify-email` | Frontend route that receives `?token=...`. The API does not serve this page. |
@@ -134,6 +136,13 @@ Development mode is selected when `ENVIRONMENT` is `development`, `local`, or
 `test`. In development mode, the service logs verification and invitation
 setup URLs instead of sending email. The related `email_*_sent` response
 fields are `false`.
+
+Password hashing and verification require Argonaut to be reachable and
+`ARGONAUT_HMAC_SECRET` to match its configured secret. Auth endpoints fail
+closed with `503 password_service_unavailable` if the service is unavailable.
+The `/ready` endpoint includes a `password_hasher` dependency check. For local
+Worker development, configure the Argonaut deployment or run a local instance
+and set `ARGONAUT_URL` and `ARGONAUT_HMAC_SECRET`.
 
 In production, missing `RESEND_API_KEY` or `EMAIL_FROM` fails closed. A
 registration or invitation attempt returns `503 email_delivery_failed` and the
@@ -754,6 +763,7 @@ manual `pywrangler deploy` path remains available for break-glass deployments.
 - [ ] D1 database created and `database_id` updated.
 - [ ] Remote migration applied.
 - [ ] `JWT_PRIVATE_KEY` set and backed up securely.
+- [ ] `ARGONAUT_HMAC_SECRET` set as a Worker secret and matches Argonaut.
 - [ ] `RESEND_API_KEY` and `EMAIL_FROM` set.
 - [ ] Resend sender domain verified.
 - [ ] `EMAIL_VERIFICATION_URL` points to a real frontend route.
@@ -774,8 +784,9 @@ manual `pywrangler deploy` path remains available for break-glass deployments.
 ## Admin seeding
 
 `scripts/seed_admin.py` creates or updates a permanent admin account. It reads
-credentials from environment variables, hashes the password with Argon2id, and
-upserts the account into D1. Never commit admin credentials.
+credentials from environment variables, asks Argonaut to hash the password,
+and upserts the account into D1. Set `ARGONAUT_HMAC_SECRET` before running it.
+Never commit admin credentials.
 
 ```bash
 export ADMIN_EMAIL="admin@example.com"
@@ -783,6 +794,8 @@ export ADMIN_PASSWORD="use-a-strong-password"
 export ADMIN_FIRST_NAME="Admin"
 export ADMIN_LAST_NAME="User"
 export ADMIN_PHONE="+15555550123"
+# Export the same 32+ byte UTF-8 secret configured on Argonaut.
+export ARGONAUT_HMAC_SECRET="..."
 
 uv run python scripts/seed_admin.py --remote
 ```
@@ -798,9 +811,9 @@ It prints a warning for weak passwords but still seeds the account.
 
 ### Health
 
-`GET /health` is a liveness check. It does not query D1.
-`GET /ready` checks readiness for uptime monitors.
-It queries D1 and checks email delivery configuration in production.
+`GET /health` is a liveness check. It does not query dependencies.
+`GET /ready` checks D1, Argonaut availability, and production email
+configuration.
 It returns `503` when either check fails.
 
 ### Webhooks
@@ -873,10 +886,9 @@ The following are intentionally out of scope for v1:
 
 ## Security notes
 
-- Passwords use Argon2id with `time_cost=2`, `memory_cost=19456`,
-  `parallelism=1`, `hash_len=32`, and `salt_len=16`.
-- Unknown-account login performs a dummy Argon2 verification to reduce timing
-  differences.
+- Passwords use Argonaut for Argon2id hashing and verification with
+  `time_cost=2`, `memory_cost=19456`, `parallelism=1`, and a 32-byte hash.
+- Unknown-account login asks Argonaut to run its dummy verification path.
 - JWT verification restricts algorithms to EdDSA and validates issuer,
   audience, expiry, and required claims.
 - Responses include HSTS, CSP, referrer policy, content-type sniffing
@@ -886,13 +898,11 @@ The following are intentionally out of scope for v1:
 - CORS is deny-by-default.
 - Secrets must be stored as Worker secrets, not in `wrangler.jsonc` or source.
 
-### Cloudflare CPU and startup
+### Cloudflare startup
 
-Local Argon2id measurements are approximately 29 ms to hash and 19 ms to
-verify. The Workers Free plan has a 10 ms CPU limit per invocation. Verify the
-current Cloudflare plan and measure real CPU usage before relying on the free
-plan for production authentication. Workers Paid is the recommended starting
-point.
+Password derivation runs in Argonaut rather than inside the Worker, avoiding
+the Worker CPU limit for Argon2id. Authentication fails closed if Argonaut is
+unavailable; configure its URL and shared HMAC secret before deployment.
 
 Python Worker startup is heavier than a small JavaScript Worker. Monitor cold
 starts and startup time after dependency changes.

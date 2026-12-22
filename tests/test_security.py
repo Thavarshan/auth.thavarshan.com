@@ -13,23 +13,24 @@ from auth_thavarshan_com import main
 from auth_thavarshan_com.api import providers as api_providers
 from auth_thavarshan_com.core import passwords
 from auth_thavarshan_com.security import tokens
-from conftest import EnvMiddleware
+from conftest import EnvMiddleware, LocalPasswordHasher
 
 
-def test_password_hashes_are_argon2id_and_salted() -> None:
-    """Passwords use Argon2id with a fresh salt for each hash."""
-    first = passwords.hash_password("Str0ng-Passw0rd!2026")
-    second = passwords.hash_password("Str0ng-Passw0rd!2026")
+async def test_password_hashes_are_argon2id_and_salted() -> None:
+    """The test hasher mirrors Argonaut's PHC format and fresh salts."""
+    hasher = LocalPasswordHasher()
+    first = await hasher.hash_password("Str0ng-Passw0rd!2026")
+    second = await hasher.hash_password("Str0ng-Passw0rd!2026")
     assert first.startswith("$argon2id$")
     assert first != second
-    assert passwords.verify_password("Str0ng-Passw0rd!2026", first)
-    assert not passwords.verify_password("wrong-password", first)
+    assert await hasher.verify_password("Str0ng-Passw0rd!2026", first)
+    assert not await hasher.verify_password("wrong-password", first)
 
 
-def test_dummy_hash_never_matches() -> None:
-    """The timing-equalizing dummy hash cannot be used to log in."""
-    assert not passwords.verify_password(
-        "Str0ng-Passw0rd!2026", passwords.DUMMY_PASSWORD_HASH
+async def test_unknown_account_dummy_check_never_matches() -> None:
+    """Argonaut's null-hash timing check cannot authenticate an account."""
+    assert not await LocalPasswordHasher().verify_password(
+        "Str0ng-Passw0rd!2026", None
     )
 
 
@@ -409,6 +410,7 @@ async def test_registration_rolls_back_when_token_insert_fails(
     from auth_thavarshan_com.services.resend_email_sender import (
         ResendEmailSender,
     )
+    from conftest import _LOCAL_PASSWORD_HASHER
 
     real_execute = verification_repo.execute
 
@@ -423,6 +425,7 @@ async def test_registration_rolls_back_when_token_insert_fails(
             D1UserRepository(env.DB),
             D1VerificationRepository(env.DB),
             ResendEmailSender(env),
+            _LOCAL_PASSWORD_HASHER,
         ).register(
             first_name="Ada",
             last_name="Lovelace",

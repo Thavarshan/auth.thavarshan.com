@@ -15,15 +15,26 @@ from typing import Any
 
 import httpx
 import pytest
+from argon2 import PasswordHasher
+from argon2.exceptions import VerificationError
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from auth_thavarshan_com.api.providers import get_password_hasher
 from auth_thavarshan_com.main import app
 from auth_thavarshan_com.services import email_delivery
 
 REAL_SEND_VERIFICATION_EMAIL = email_delivery.send_verification_email
 
 DEFAULT_PASSWORD = "Str0ng-Passw0rd!2026"
+_TEST_HASHER = PasswordHasher(
+    time_cost=2,
+    memory_cost=19_456,
+    parallelism=1,
+    hash_len=32,
+    salt_len=16,
+)
+_TEST_DUMMY_HASH = _TEST_HASHER.hash("unused dummy password")
 MIGRATIONS = sorted(
     (Path(__file__).resolve().parents[1] / "migrations").glob("*.sql")
 )
@@ -152,6 +163,52 @@ class TestEnv:
         self.AUTH_ISSUER = "https://auth.thavarshan.com"
         self.AUTH_AUDIENCE = "auth.thavarshan.com"
         self.CORS_ALLOW_ORIGINS = "https://app.example.com"
+        self.ARGONAUT_URL = "https://argonaut.example.test"
+        self.ARGONAUT_HMAC_SECRET = "test-only-argonaut-secret-" * 2
+
+
+class LocalPasswordHasher:
+    """Use local Argon2 only in tests instead of contacting Argonaut."""
+
+    async def hash_password(self, password: str) -> str:
+        """Create an Argon2id hash using the production Argonaut parameters."""
+        return _TEST_HASHER.hash(password)
+
+    async def verify_password(
+        self, password: str, password_hash: str | None
+    ) -> bool:
+        """Verify a stored hash or perform the unknown-account dummy check."""
+        try:
+            return (
+                _TEST_HASHER.verify(password_hash or _TEST_DUMMY_HASH, password)
+                if password_hash is not None
+                else (_TEST_HASHER.verify(_TEST_DUMMY_HASH, password) and False)
+            )
+        except VerificationError:
+            return False
+
+    async def check_health(self) -> bool:
+        """Report the test double as healthy."""
+        return True
+
+
+_LOCAL_PASSWORD_HASHER = LocalPasswordHasher()
+
+
+@pytest.fixture(autouse=True)
+def local_password_hasher() -> Iterator[None]:
+    """Keep API tests independent from the deployed Argonaut service."""
+    previous = app.dependency_overrides.get(get_password_hasher)
+    app.dependency_overrides[get_password_hasher] = lambda: (
+        _LOCAL_PASSWORD_HASHER
+    )
+    try:
+        yield
+    finally:
+        if previous is None:
+            app.dependency_overrides.pop(get_password_hasher, None)
+        else:
+            app.dependency_overrides[get_password_hasher] = previous
 
 
 class EnvMiddleware:

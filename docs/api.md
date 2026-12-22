@@ -135,6 +135,7 @@ Validation errors include a `fields` array:
 | `username_in_use`              | `409`       | The requested username is already taken by another account.                         |
 | `rate_limited`                 | `429`       | Too many attempts for this IP/email; see `Retry-After`.                             |
 | `email_delivery_failed`        | `503`       | Verification or invitation email could not be sent.                                 |
+| `password_service_unavailable` | `503`       | Argonaut is unavailable or rejected the signed request.                              |
 | `invitation_not_found`         | `404`       | The invitation does not exist.                                                      |
 | `invitation_already_accepted`  | `409`       | An accepted invitation cannot be resent.                                            |
 | `invalid_password_setup_token` | `400`       | Setup token is invalid, expired, or already used.                                   |
@@ -168,7 +169,7 @@ Validation errors include a `fields` array:
 | `422 Unprocessable Entity`  | Validation failure.                                       |
 | `429 Too Many Requests`     | Rate limit or login lockout; see `Retry-After`.           |
 | `500 Internal Server Error` | Unexpected failure.                                       |
-| `503 Service Unavailable`   | Email delivery is unavailable or misconfigured.           |
+| `503 Service Unavailable`   | Email delivery or Argonaut is unavailable.                 |
 
 ## Endpoint summary
 
@@ -242,7 +243,8 @@ Check that the dependencies requests need are available.
   "status": "ready",
   "checks": {
     "database": "ok",
-    "email": "ok"
+    "email": "ok",
+    "password_hasher": "ok"
   }
 }
 ```
@@ -573,7 +575,7 @@ curl -X POST https://auth.thavarshan.com/v1/login \
 **Notes:**
 
 - Invalid credentials are intentionally generic.
-- Unknown accounts perform a dummy Argon2 verification to reduce timing
+- Unknown accounts use Argonaut's dummy verification path to reduce timing
   differences.
 - A successful login updates `last_login_at` and creates a new session family.
 - `expires_in` is always `900` seconds.

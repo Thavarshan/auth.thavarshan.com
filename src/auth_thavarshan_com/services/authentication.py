@@ -22,15 +22,14 @@ from auth_thavarshan_com.core.observability import (
     email_fingerprint,
     log_event,
 )
-from auth_thavarshan_com.core.passwords import (
-    DUMMY_PASSWORD_HASH,
-    verify_password,
-)
 from auth_thavarshan_com.core.time import to_iso, utc_now
 
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from auth_thavarshan_com.contracts.protocols.password_hasher import (
+        PasswordHasher,
+    )
     from auth_thavarshan_com.contracts.protocols.user_repository import (
         UserRepository,
     )
@@ -44,10 +43,16 @@ class AuthenticationService:
     accounts to reduce timing differences during credential checks.
     """
 
-    def __init__(self, users: UserRepository, sessions: SessionService) -> None:
+    def __init__(
+        self,
+        users: UserRepository,
+        sessions: SessionService,
+        password_hasher: PasswordHasher,
+    ) -> None:
         """Connect user lookup to session creation."""
         self._users = users
         self._sessions = sessions
+        self._password_hasher = password_hasher
 
     async def authenticate(
         self, *, email: str, password: str
@@ -61,10 +66,12 @@ class AuthenticationService:
         fingerprint = email_fingerprint(email)
 
         if user is None:
-            verify_password(password, DUMMY_PASSWORD_HASH)
+            await self._password_hasher.verify_password(password, None)
             self._login_failed("unknown_account", fingerprint)
             raise InvalidCredentialsError
-        if not verify_password(password, user["password_hash"]):
+        if not await self._password_hasher.verify_password(
+            password, str(user["password_hash"])
+        ):
             self._login_failed(
                 "bad_password", fingerprint, user_id=str(user["id"])
             )

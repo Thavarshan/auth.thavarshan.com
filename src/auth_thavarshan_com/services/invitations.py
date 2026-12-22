@@ -14,7 +14,6 @@ from auth_thavarshan_com.contracts.errors import (
     InvitationNotFoundError,
 )
 from auth_thavarshan_com.core.passwords import (
-    hash_password,
     validate_password_strength,
 )
 from auth_thavarshan_com.core.time import add_seconds, to_iso, utc_now
@@ -36,6 +35,9 @@ if TYPE_CHECKING:
         InvitationRepository,
         UserRepository,
     )
+    from auth_thavarshan_com.contracts.protocols.password_hasher import (
+        PasswordHasher,
+    )
     from auth_thavarshan_com.services.webhooks import WebhookService
 
 
@@ -47,12 +49,14 @@ class InvitationService:
         users: UserRepository,
         invitations: InvitationRepository,
         emails: EmailSender,
+        password_hasher: PasswordHasher,
         webhooks: WebhookService | None = None,
     ) -> None:
         """Connect invitation storage, user lookup, email, and webhooks."""
         self._users = users
         self._invitations = invitations
         self._emails = emails
+        self._password_hasher = password_hasher
         self._webhooks = webhooks
 
     async def invite(
@@ -72,7 +76,9 @@ class InvitationService:
         now_dt = utc_now()
         now = to_iso(now_dt)
         # The invitee cannot authenticate with this randomly generated value.
-        password_hash = hash_password(generate_verification_token())
+        password_hash = await self._password_hasher.hash_password(
+            generate_verification_token()
+        )
         user_id = await create_user_with_generated_username(
             self._users,
             first_name=first_name,
@@ -139,7 +145,7 @@ class InvitationService:
         """Consume a valid link, set the password, and verify the email."""
         validate_password_strength(password)
         now = to_iso(utc_now())
-        password_hash = hash_password(password)
+        password_hash = await self._password_hasher.hash_password(password)
         token_hash = hash_token(raw_token)
         user_id = await self._invitations.set_password(
             token_hash=token_hash, password_hash=password_hash, now=now

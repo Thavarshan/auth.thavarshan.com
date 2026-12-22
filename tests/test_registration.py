@@ -196,6 +196,7 @@ async def test_register_maps_unique_constraint_race(
     from auth_thavarshan_com.services.resend_email_sender import (
         ResendEmailSender,
     )
+    from conftest import _LOCAL_PASSWORD_HASHER
 
     lookups = {"count": 0}
 
@@ -217,6 +218,7 @@ async def test_register_maps_unique_constraint_race(
             D1UserRepository(env.DB),
             D1VerificationRepository(env.DB),
             ResendEmailSender(env),
+            _LOCAL_PASSWORD_HASHER,
         ).register(
             first_name=user_payload["first_name"],
             last_name=user_payload["last_name"],
@@ -245,6 +247,7 @@ async def test_register_detects_missing_user_after_insert(
     from auth_thavarshan_com.services.resend_email_sender import (
         ResendEmailSender,
     )
+    from conftest import _LOCAL_PASSWORD_HASHER
 
     async def missing(self: Any, user_id: str) -> None:
         return None
@@ -255,6 +258,7 @@ async def test_register_detects_missing_user_after_insert(
             D1UserRepository(env.DB),
             D1VerificationRepository(env.DB),
             ResendEmailSender(env),
+            _LOCAL_PASSWORD_HASHER,
         ).register(
             first_name=user_payload["first_name"],
             last_name=user_payload["last_name"],

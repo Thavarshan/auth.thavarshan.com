@@ -1,36 +1,14 @@
-"""Argon2id password hashing and password-strength validation.
+"""Password-strength policy for account workflows.
 
-Argon2id hashes passwords with parameters that fit the Cloudflare Worker CPU
-and memory budget. The dummy hash below handles login failures for unknown
-accounts. It uses roughly the same work as a failure for a known account.
+Password hashing and verification are delegated to the Argonaut service.
 """
 
 from __future__ import annotations
 
 import string
 
-from argon2 import PasswordHasher
-from argon2.exceptions import VerificationError
-
 MIN_PASSWORD_LENGTH = 12
 MAX_PASSWORD_LENGTH = 128
-
-# Argon2id settings are intentionally explicit. Tuning these values changes
-# both the security margin and the CPU cost of every login and registration.
-_HASHER = PasswordHasher(
-    time_cost=2,
-    memory_cost=19_456,
-    parallelism=1,
-    hash_len=32,
-    salt_len=16,
-)
-
-# Used when an email address is unknown. Verifying against this hash keeps the
-# failure path close in cost to a real password check and reduces timing leaks.
-DUMMY_PASSWORD_HASH = (
-    "$argon2id$v=19$m=19456,t=2,p=1$92+9hOITKtHm333UKMs64Q"  # noqa: S105
-    "$lw5TkhER10xANg0AyyDJRAso7n88YqwW4z/jS8MjS98"
-)
 
 # A small denylist catches the most common weak passwords without shipping a
 # large wordlist to every Worker instance.
@@ -48,19 +26,6 @@ _COMMON_PASSWORDS = frozenset(
         "correcthorsebatterystaple",
     }
 )
-
-
-def hash_password(password: str) -> str:
-    """Hash a password with Argon2id."""
-    return _HASHER.hash(password)
-
-
-def verify_password(password: str, password_hash: str) -> bool:
-    """Verify a password against an Argon2id hash."""
-    try:
-        return _HASHER.verify(password_hash, password)
-    except VerificationError:
-        return False
 
 
 def validate_password_strength(password: str) -> str:

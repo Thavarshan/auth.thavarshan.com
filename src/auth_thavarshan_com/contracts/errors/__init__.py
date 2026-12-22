@@ -17,6 +17,7 @@ from .invalid_refresh_token_error import InvalidRefreshTokenError
 from .invalid_verification_token_error import InvalidVerificationTokenError
 from .invitation_already_accepted_error import InvitationAlreadyAcceptedError
 from .invitation_not_found_error import InvitationNotFoundError
+from .password_hasher_unavailable_error import PasswordHasherUnavailableError
 from .refresh_token_reuse_error import RefreshTokenReuseError
 from .token_error import TokenError
 from .user_not_found_error import UserNotFoundError
@@ -37,6 +38,7 @@ __all__ = [
     "InvalidVerificationTokenError",
     "InvitationAlreadyAcceptedError",
     "InvitationNotFoundError",
+    "PasswordHasherUnavailableError",
     "RefreshTokenReuseError",
     "TokenError",
     "UserNotFoundError",

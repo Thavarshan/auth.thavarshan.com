@@ -53,6 +53,7 @@ migrate-remote:
 
 secrets:
 	uv run pywrangler secret put JWT_PRIVATE_KEY
+	uv run pywrangler secret put ARGONAUT_HMAC_SECRET
 	uv run pywrangler secret put RESEND_API_KEY
 	uv run pywrangler secret put EMAIL_FROM
 

@@ -1,20 +1,24 @@
 """Liveness and readiness routes.
 
 ``GET /health`` checks liveness without accessing a binding.
-``GET /ready`` checks dependencies that requests need. It runs a simple D1
-query and confirms email delivery configuration in production.
+``GET /ready`` checks D1, Argonaut, and production email configuration.
 Either check returns ``503`` when it fails.
 """
 
 from __future__ import annotations
 
 import logging
+from typing import Annotated
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
+from auth_thavarshan_com.api.providers import get_password_hasher
 from auth_thavarshan_com.contracts.models.health_response import HealthResponse
 from auth_thavarshan_com.contracts.models.ready_response import ReadyResponse
+from auth_thavarshan_com.contracts.protocols.password_hasher import (
+    PasswordHasher,
+)
 from auth_thavarshan_com.core.environment import env_value
 from auth_thavarshan_com.core.observability import log_event
 from auth_thavarshan_com.db.d1 import fetch_one
@@ -31,9 +35,16 @@ async def health() -> HealthResponse:
 
 
 @router.get("/ready", response_model=ReadyResponse)
-async def ready(request: Request) -> JSONResponse:
-    """Return readiness after checking D1 and production email configuration."""
-    checks: dict[str, str] = {"database": "ok", "email": "ok"}
+async def ready(
+    request: Request,
+    password_hasher: Annotated[PasswordHasher, Depends(get_password_hasher)],
+) -> JSONResponse:
+    """Check D1, Argonaut, and production email before reporting readiness."""
+    checks: dict[str, str] = {
+        "database": "ok",
+        "email": "ok",
+        "password_hasher": "ok",
+    }
     env = request.scope.get("env")
 
     try:
@@ -51,6 +62,21 @@ async def ready(request: Request) -> JSONResponse:
             level=logging.WARNING,
             fields={
                 "check": "database",
+                "error_type": type(exc).__name__,
+            },
+        )
+
+    try:
+        if not await password_hasher.check_health():
+            raise RuntimeError("Argonaut health check failed")
+    except Exception as exc:
+        checks["password_hasher"] = "error"  # noqa: S105
+        log_event(
+            logger,
+            "readiness.check_failed",
+            level=logging.WARNING,
+            fields={
+                "check": "password_hasher",
                 "error_type": type(exc).__name__,
             },
         )

@@ -15,7 +15,6 @@ from auth_thavarshan_com.contracts.errors import (
     InvalidEmailChangeTokenError,
     UserNotFoundError,
 )
-from auth_thavarshan_com.core.passwords import verify_password
 from auth_thavarshan_com.core.time import to_iso, utc_now
 from auth_thavarshan_com.core.validation import normalize_email
 from auth_thavarshan_com.security.tokens.opaque import (
@@ -26,6 +25,9 @@ from auth_thavarshan_com.security.tokens.opaque import (
 if TYPE_CHECKING:
     from auth_thavarshan_com.contracts.protocols import EmailChangeRepository
     from auth_thavarshan_com.contracts.protocols.email_sender import EmailSender
+    from auth_thavarshan_com.contracts.protocols.password_hasher import (
+        PasswordHasher,
+    )
     from auth_thavarshan_com.contracts.protocols.user_repository import (
         UserRepository,
     )
@@ -42,12 +44,14 @@ class EmailChangeService:
         users: UserRepository,
         changes: EmailChangeRepository,
         emails: EmailSender,
+        password_hasher: PasswordHasher,
         webhooks: WebhookService | None = None,
     ) -> None:
         """Connect the user, request, email, and optional webhook services."""
         self._users = users
         self._changes = changes
         self._emails = emails
+        self._password_hasher = password_hasher
         self._webhooks = webhooks
 
     async def request_change(
@@ -63,7 +67,9 @@ class EmailChangeService:
             raise UserNotFoundError
         if not int(current["is_active"]):
             raise InactiveAccountError
-        if not verify_password(password, str(current["password_hash"])):
+        if not await self._password_hasher.verify_password(
+            password, str(current["password_hash"])
+        ):
             raise InvalidCredentialsError
 
         normalized_email = normalize_email(new_email)

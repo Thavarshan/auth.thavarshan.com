@@ -41,7 +41,11 @@ async def test_ready_returns_ok_in_development(
     assert response.status_code == 200, response.text
     assert response.json() == {
         "status": "ready",
-        "checks": {"database": "ok", "email": "ok"},
+        "checks": {
+            "database": "ok",
+            "email": "ok",
+            "password_hasher": "ok",
+        },
     }
 
 
@@ -54,7 +58,11 @@ async def test_ready_returns_503_when_database_is_unreachable(
     assert response.status_code == 503, response.text
     assert response.json() == {
         "status": "not_ready",
-        "checks": {"database": "error", "email": "ok"},
+        "checks": {
+            "database": "error",
+            "email": "ok",
+            "password_hasher": "ok",
+        },
     }
 
 
@@ -67,7 +75,11 @@ async def test_ready_returns_503_in_production_without_email_config(
     assert response.status_code == 503, response.text
     assert response.json() == {
         "status": "not_ready",
-        "checks": {"database": "ok", "email": "error"},
+        "checks": {
+            "database": "ok",
+            "email": "error",
+            "password_hasher": "ok",
+        },
     }
 
 

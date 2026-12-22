@@ -20,6 +20,9 @@ from auth_thavarshan_com.contracts.protocols.email_sender import EmailSender
 from auth_thavarshan_com.contracts.protocols.invitation_repository import (
     InvitationRepository,
 )
+from auth_thavarshan_com.contracts.protocols.password_hasher import (
+    PasswordHasher,
+)
 from auth_thavarshan_com.contracts.protocols.rate_limit_repository import (
     RateLimitRepository,
 )
@@ -65,6 +68,7 @@ from auth_thavarshan_com.services.database_maintenance import (
 from auth_thavarshan_com.services.email_changes import EmailChangeService
 from auth_thavarshan_com.services.invitations import InvitationService
 from auth_thavarshan_com.services.password_changes import PasswordChangeService
+from auth_thavarshan_com.services.password_hasher import ArgonautPasswordHasher
 from auth_thavarshan_com.services.profile import ProfileService
 from auth_thavarshan_com.services.rate_limiting import RateLimitService
 from auth_thavarshan_com.services.registration import RegistrationService
@@ -122,6 +126,11 @@ def get_access_token_service(request: Request) -> AccessTokenService:
     return AccessTokenService(get_env(request))
 
 
+def get_password_hasher(request: Request) -> PasswordHasher:
+    """Provide the Argonaut client configured for this Worker environment."""
+    return ArgonautPasswordHasher.from_env(get_env(request))
+
+
 def get_webhook_service(
     request: Request,
     repository: Annotated[WebhookRepository, Depends(get_webhook_repository)],
@@ -145,9 +154,10 @@ def get_session_service(
 def get_authentication_service(
     users: Annotated[UserRepository, Depends(get_user_repository)],
     sessions: Annotated[SessionService, Depends(get_session_service)],
+    password_hasher: Annotated[PasswordHasher, Depends(get_password_hasher)],
 ) -> AuthenticationService:
     """Compose credential authentication and session creation."""
-    return AuthenticationService(users, sessions)
+    return AuthenticationService(users, sessions, password_hasher)
 
 
 def get_registration_service(
@@ -157,9 +167,12 @@ def get_registration_service(
     ],
     emails: Annotated[EmailSender, Depends(get_email_sender)],
     webhooks: Annotated[WebhookService, Depends(get_webhook_service)],
+    password_hasher: Annotated[PasswordHasher, Depends(get_password_hasher)],
 ) -> RegistrationService:
     """Compose account registration and email verification delivery."""
-    return RegistrationService(users, verifications, emails, webhooks)
+    return RegistrationService(
+        users, verifications, emails, password_hasher, webhooks
+    )
 
 
 def get_verification_service(
@@ -198,18 +211,20 @@ def get_email_change_service(
     ],
     emails: Annotated[EmailSender, Depends(get_email_sender)],
     webhooks: Annotated[WebhookService, Depends(get_webhook_service)],
+    password_hasher: Annotated[PasswordHasher, Depends(get_password_hasher)],
 ) -> EmailChangeService:
     """Compose the email-change workflow."""
-    return EmailChangeService(users, changes, emails, webhooks)
+    return EmailChangeService(users, changes, emails, password_hasher, webhooks)
 
 
 def get_password_change_service(
     users: Annotated[UserRepository, Depends(get_user_repository)],
     sessions: Annotated[SessionService, Depends(get_session_service)],
     emails: Annotated[EmailSender, Depends(get_email_sender)],
+    password_hasher: Annotated[PasswordHasher, Depends(get_password_hasher)],
 ) -> PasswordChangeService:
     """Compose authenticated password changes."""
-    return PasswordChangeService(users, sessions, emails)
+    return PasswordChangeService(users, sessions, emails, password_hasher)
 
 
 def get_invitation_service(
@@ -219,9 +234,12 @@ def get_invitation_service(
     ],
     emails: Annotated[EmailSender, Depends(get_email_sender)],
     webhooks: Annotated[WebhookService, Depends(get_webhook_service)],
+    password_hasher: Annotated[PasswordHasher, Depends(get_password_hasher)],
 ) -> InvitationService:
     """Compose administrator invitations and password setup."""
-    return InvitationService(users, invitations, emails, webhooks)
+    return InvitationService(
+        users, invitations, emails, password_hasher, webhooks
+    )
 
 
 def get_rate_limit_service(
